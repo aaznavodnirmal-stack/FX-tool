@@ -333,6 +333,56 @@ def fc_of(models, c, h=28):
     f = (models.get("pairs") or {}).get(c) or {}
     hs = f.get("h") or {}
     return hs.get(h) or hs.get(str(h))
+# ------------------------------------------------------------------ forecasts you paste in from other sites
+EXT = []
+def ext_for(c, an):
+    """Forecasts for one currency, each as units per 1 SGD, soonest first."""
+    out = []
+    for f in EXT:
+        if f.get("ccy") != c:
+            continue
+        try:
+            r = float(f["rate"])
+            d = date.fromisoformat(f["date"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if f.get("dir") == "sgd_per_unit" and r:
+            r = 1 / r
+        out.append({**f, "per_sgd": r, "days": (d - datetime.now(SGT).date()).days})
+    return sorted(out, key=lambda x: x["days"])
+def score_forecasts(an):
+    """Mark every expired forecast against what happened, and against assuming no change."""
+    per, rows = {}, []
+    today = datetime.now(SGT).date()
+    for f in EXT:
+        try:
+            r, d = float(f["rate"]), date.fromisoformat(f["date"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        if f.get("dir") == "sgd_per_unit" and r:
+            r = 1 / r
+        c = f.get("ccy")
+        if d > today or c not in an or not f.get("spot"):
+            continue
+        actual, spot = an[c]["cur"], float(f["spot"])
+        err, base = abs(r / actual - 1), abs(spot / actual - 1)
+        rows.append({"src": f.get("src", "?"), "ccy": c, "date": f["date"], "pred": r, "actual": actual,
+                     "err_pct": err * 100, "rw_pct": base * 100,
+                     "right_way": (r > spot) == (actual > spot) if actual != spot else None})
+        p = per.setdefault(f.get("src", "?"), {"n": 0, "err": 0.0, "rw": 0.0, "dir": 0, "dirn": 0})
+        p["n"] += 1
+        p["err"] += err
+        p["rw"] += base
+        if rows[-1]["right_way"] is not None:
+            p["dirn"] += 1
+            p["dir"] += 1 if rows[-1]["right_way"] else 0
+    for k, p in per.items():
+        p["err_pct"] = p["err"] / p["n"] * 100
+        p["rw_pct"] = p["rw"] / p["n"] * 100
+        p["skill"] = 1 - p["err"] / p["rw"] if p["rw"] else 0.0
+        p["dir_pct"] = (p["dir"] / p["dirn"] * 100) if p["dirn"] else None
+        p["trusted"] = p["n"] >= 5 and p["skill"] >= 0.05 and (p["dir_pct"] or 0) >= 55
+    return {"sources": per, "rows": rows[-40:]}
 # ------------------------------------------------------------------ how past alerts actually turned out
 ALERTS = ROOT / "data" / "alerts.json"
 def log_alert(key, c, rate, cost):
@@ -357,10 +407,11 @@ WALLET = ROOT / "wallet.json"
 
 
 def load_wallet():
-    global HOLDINGS, TARGETS
+    global HOLDINGS, TARGETS, EXT
     w = jload(WALLET, None)
     if isinstance(w, dict):
         HOLDINGS, TARGETS = list(w.get("holdings", [])), dict(w.get("targets", {}))
+        EXT = list(w.get("forecasts", []))
 
 
 def b36(n):
@@ -427,6 +478,30 @@ def wallet_request():
             msg = f"Switched {h['amount']:g} {h['ccy']} into {amount:g} {to}. Your S${h.get('sgd', 0):g} cost carries over."
             h["note"] = f"was {h['amount']:g} {h['ccy']}"
             h["ccy"], h["amount"] = to, round(amount, 4)
+        elif act == "forecast":
+            try:
+                r, d = float(f["rate"]), date.fromisoformat(f["date"])
+            except (KeyError, ValueError):
+                raise ValueError("needs a rate and a date like 2027-01-20")
+            if not (re.fullmatch("[A-Z]{3}", ccy) and r > 0):
+                raise ValueError("needs a 3-letter currency and a positive rate")
+            if d <= datetime.now(SGT).date():
+                raise ValueError("the forecast date must be in the future")
+            w.setdefault("forecasts", [])
+            n = int(time.time())
+            while any(x.get("id") == b36(n) for x in w["forecasts"]):
+                n += 1
+            w["forecasts"].append({"id": b36(n), "src": (f.get("src") or "my own")[:40], "ccy": ccy,
+                                   "date": d.isoformat(), "rate": r, "dir": f.get("dir") or "per_sgd",
+                                   "spot": float(f["spot"]) if f.get("spot") else None,
+                                   "added": datetime.now(SGT).date().isoformat()})
+            msg = f"Saved: {f.get('src') or 'my own'} expects {r:g} for {ccy} on {d}."
+        elif act == "unforecast":
+            keep = [x for x in w.get("forecasts", []) if x.get("id") != f.get("id")]
+            if len(keep) == len(w.get("forecasts", [])):
+                raise ValueError("no matching forecast")
+            w["forecasts"] = keep
+            msg = "Forecast removed."
         elif act == "target":
             if not re.fullmatch("[A-Z]{3}", ccy):
                 raise ValueError("currency must be a 3-letter code")
@@ -676,16 +751,17 @@ def jload(p, default):
         return default
 
 
-def dashboard(data, an, sigs, label, models=None, track=None):
+def dashboard(data, an, sigs, label, models=None, track=None, extsc=None):
     note = ("Signals now: " + "; ".join(s[1] for s in sigs) + ".") if sigs else "No buy or sell signals right now."
-    models, track = models or {}, track or {}
+    models, track, extsc = models or {}, track or {}, extsc or {}
     snap = {"app": "wise-fx-watch", "base": BASE, "savedAt": int(time.time() * 1000), "demo": DEMO, "label": label,
             "repo": os.environ.get("GITHUB_REPOSITORY", ""), "holdings": HOLDINGS, "targets": TARGETS,
             "actions": [{"t": t, "x": x} for _, t, x in sigs],
             "takeProfit": TAKE_PROFIT_PCT, "maxHold": MAX_HOLD_DAYS, "buyRank": BUY_RANK, "switchGain": SWITCH_GAIN_PCT,
             "note": note + f" Checked {datetime.now(SGT):%d %b %H:%M} SGT; updates hourly.",
             "metalSpread": METAL_SPREAD_PCT, "ozGrams": OZ_G, "alertMode": ALERT_MODE,
-            "models": models, "track": track,
+            "models": models, "track": track, "ext": EXT, "extScore": extsc,
+            "gapNote": True,
             "currencies": {c: {"hist": d["hist"], "live": {"t": d["live"][0], "v": d["live"][1]},
                                "hold": an[c]["kind"] == "metal" or c not in SEND_ONLY,
                                "kind": an[c]["kind"], "name": an[c]["name"],
@@ -760,8 +836,19 @@ def run():
                         fees[pair] = q
     models = model_cache(data, an)
     track = score_alerts(an)
+    extsc = score_forecasts(an)
+    for c, a in an.items():
+        for f in ext_for(c, an):
+            if f["days"] >= 0 and not f.get("spot"):
+                for x in EXT:
+                    if x.get("id") == f.get("id"):
+                        x["spot"] = a["cur"]
+    if EXT:
+        w = jload(WALLET, {})
+        w["forecasts"] = EXT
+        WALLET.write_text(json.dumps(w, indent=1), encoding="utf-8")
     sigs = signals(an, data, fees, models)
-    dash = dashboard(data, an, sigs, label, models, track)
+    dash = dashboard(data, an, sigs, label, models, track, extsc)
 
     now, nowts = datetime.now(SGT), time.time()
     with open(DATA / "rates.csv", "a", newline="") as fh:
