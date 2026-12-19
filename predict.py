@@ -6,6 +6,7 @@ Run `python predict.py` on its own to print the scorecard for every pair.
 import json, math, time, urllib.error, urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+VERSION = 2
 HORIZONS = (7, 14, 28)
 REF_YEARS = 12
 MIN_TRAIN = 500
