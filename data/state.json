@@ -12,11 +12,7 @@
   "BUY:GBP": 1797615755.8847706,
   "BUY:JPY": 1797408204.3623865
  },
- "active": {
-  "BUY:EUR": true,
-  "BUY:GBP": true,
-  "BUY:MYR": true
- },
+ "active": {},
  "fails": 0,
  "summary": "2026-12-19"
 }
