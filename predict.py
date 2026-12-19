@@ -238,24 +238,27 @@ def forecast(code, vals, dates_iso, cost=0.009, horizons=HORIZONS):
     out = {"ccy": code, "cur": vals[-1], "sigma_day": sd, "vol_month": vm, "h": {}}
     for h in horizons:
         sc = walk_forward(vals, dates_iso, h, cost)
-        mu = 0.0
-        if sc and sc["trusted"]:
+        mu = mu_raw = 0.0
+        if sc:
             X, Y, _ = build(vals, dates_iso, h)
             g = Gram(len(X[0]))
             for x, y in zip(X, Y):
                 g.add(x, y)
             w = g.fit()
-            if sc["best"] == "ridge":
-                mu = _pred(w, X[-1])
-            elif sc["best"] == "momentum":
-                mu = 0.3 * X[-1][4]
+            pick = sc["best"] or sc.get("top") or "ridge"
+            if pick == "ridge":
+                mu_raw = _pred(w, X[-1])
+            elif pick == "momentum":
+                mu_raw = 0.3 * X[-1][4]
             else:
-                mu = -0.004 * X[-1][7]
-            mu = max(-0.1, min(0.1, mu))
+                mu_raw = -0.004 * X[-1][7]
+            mu_raw = max(-0.1, min(0.1, mu_raw))
+            if sc["trusted"]:
+                mu = mu_raw
         seas = sum(vm.get(((today.month - 1 + k // 30) % 12) + 1, 1.0) for k in range(0, h, 30))
         seas = seas / max(1, len(range(0, h, 30)))
         sig = sd * math.sqrt(h) * seas * event_mult(today, h)
-        out["h"][h] = {"mu": mu, "sigma": sig, "lo": vals[-1] * math.exp(mu - sig),
+        out["h"][h] = {"mu": mu, "mu_raw": mu_raw, "model_raw": (sc or {}).get("best") or (sc or {}).get("top") or "", "sigma": sig, "lo": vals[-1] * math.exp(mu - sig),
                        "hi": vals[-1] * math.exp(mu + sig), "mid": vals[-1] * math.exp(mu),
                        "scores": sc, "trusted": bool(sc and sc["trusted"]),
                        "model": (sc or {}).get("best") or "random walk",
