@@ -301,9 +301,11 @@ def model_cache(data, an):
     if predict is None:
         return {"error": "predict.py is missing", "pairs": {}}
     cached = jload(MODEL, {})
-    if time.time() - cached.get("savedAt", 0) < MODEL_REFRESH_HOURS * 3600 and cached.get("pairs"):
+    if (time.time() - cached.get("savedAt", 0) < MODEL_REFRESH_HOURS * 3600
+            and cached.get("pairs") and cached.get("v") == getattr(predict, "VERSION", 1)):
         return cached
-    out = {"savedAt": time.time(), "refYears": predict.REF_YEARS, "horizons": list(predict.HORIZONS), "pairs": {}}
+    out = {"savedAt": time.time(), "v": getattr(predict, "VERSION", 1), "refYears": predict.REF_YEARS,
+           "horizons": list(predict.HORIZONS), "pairs": {}}
     for c, d in data.items():
         if d.get("kind") == "metal" or c not in an:
             continue
@@ -770,6 +772,11 @@ def dashboard(data, an, sigs, label, models=None, track=None, extsc=None):
     head = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta http-equiv="refresh" content="1800"><style>body{margin:0}[hidden]{display:none!important}</style>'
             f'<script>window.FX_SNAPSHOT={js}</script></head><body>')
+    stamp = json.dumps({"savedAt": snap["savedAt"]})
+    DATA.mkdir(exist_ok=True)
+    (DATA / "stamp.json").write_text(stamp, encoding="utf-8")
+    (DOCS / "data").mkdir(parents=True, exist_ok=True)
+    (DOCS / "data" / "stamp.json").write_text(stamp, encoding="utf-8")
     page = head + (ROOT / "dashboard_template.html").read_text(encoding="utf-8") + "</body></html>"
     DOCS.mkdir(exist_ok=True)
     p = DOCS / "index.html"
