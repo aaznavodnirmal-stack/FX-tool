@@ -744,7 +744,8 @@ function renderDetail(){
   $('#legModT').textContent=(mfl&&mfl.trusted)?'Model view (proven)':'Model view (not proven)';
   $('#legExt').hidden=!exl.length;
   var N28=CHART_DAYS,vv=a.vals.slice(-N28),avg28=mean(vv),mf28=modelFc(c,N28);
-  var expect=a.cur*Math.exp((mf28&&mf28.trusted)?mf28.mu:0);
+  var trust28=!!(mf28&&mf28.trusted),rawMu=(mf28&&mf28.mu_raw)||0;
+  var expect=a.cur*Math.exp(trust28?mf28.mu:rawMu);
   var sh=function(x){return S.invert?'S$'+(1/x).toFixed((1/x)<0.01?6:4):fr(x)};
   $('#summary').innerHTML='Today 1 SGD buys <b class="num">'+fr(a.cur)+' '+esc(c)+'</b> (so 1 '+esc(c)+' sells back for <b class="num">S$'+(1/a.cur).toFixed(a.cur>100?6:4)+'</b>), better than '+pct0(a.rank)+' of the last '+S.lookback+' days. '+when+hold+
     ' Converting '+money(S.amount,'SGD')+' now gets you <b class="num">'+money(a.receive,c)+'</b> after a fee of '+money(a.feeAmt,'SGD')+'.'+
@@ -754,11 +755,12 @@ function renderDetail(){
   var accNote=a.acc==null?'':(Math.abs(a.acc-0.5)<0.06?'About a coin flip, so don’t lean on it':a.acc>0.5?'Some pull back to the average in this pair':'Trends tended to continue instead');
   $('#summary').innerHTML+=' Over the past '+N28+' days it averaged <b class="num">'+sh(avg28)+'</b>, and the '+N28+
     '-day outlook centres on <b class="num">'+sh(expect)+'</b>'+((mf28&&mf28.trusted)?' using a model that beat a random walk out of sample.':
-    ' \u2014 no model beat simply assuming no change, so that is just today\u2019s rate.');
+    ' \u2014 but that model did not beat simply assuming no change on past data, so treat the slope as a guess.');
   var stats=[
     ['Rate now',S.invert?'S$'+(1/a.cur).toFixed((1/a.cur)<0.01?6:4)+' per '+c:fr(a.cur)+' '+c,feeSrc(c)+' fee '+(a.f*100).toFixed(2)+'%'],
     ['Past '+N28+'-day average',sh(avg28),'Today is '+pct(S.invert?avg28/a.cur-1:a.cur/avg28-1)+' against it'],
-    ['Expected in '+N28+' days',sh(expect),(mf28&&mf28.trusted)?'From a model with proven out-of-sample skill':'No proven model, so no move is assumed'],
+    [trust28?'Expected in '+N28+' days':'Model\u2019s '+N28+'-day view',sh(expect)+(Math.abs(rawMu)>1e-6?' ('+pct(trust28?mf28.mu:rawMu)+')':''),
+     trust28?'From a model with proven out-of-sample skill':'This model did not beat assuming no change, so treat it as a guess'],
     ['Last '+S.lookback+' days',S.invert?sh(a.hi)+' – '+sh(a.lo):fr(a.lo)+' – '+fr(a.hi),'Today beats '+pct0(a.rank)+' of them'],
     ['Daily movement',(a.sigma*100).toFixed(2)+'%','Typical size of a one-day change'],
     ['Likely in '+N28+' days',S.invert?sh(a.r68[1])+' – '+sh(a.r68[0]):fr(a.r68[0])+' – '+fr(a.r68[1]),'95% range '+(S.invert?sh(a.r95[1])+' – '+sh(a.r95[0]):fr(a.r95[0])+' – '+fr(a.r95[1]))],
@@ -1181,6 +1183,22 @@ var rT;window.addEventListener('resize',function(){clearTimeout(rT);rT=setTimeou
 /* ---------- boot ---------- */
 if(LOCAL){$('#snapBtn').hidden=false;$('#pastePanel').hidden=true}
 if(S.horizon!==28&&!S._h28){S.horizon=28;S._h28=1;saveS()}
+(function staleCheck(){
+  var emb=(SNAP&&SNAP.savedAt)||0;
+  if(!emb||location.protocol.indexOf('http')!==0||typeof fetch!=='function')return;
+  fetch('data/stamp.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.ok?r.json():null}).then(function(j){
+    if(!j||!j.savedAt||j.savedAt<=emb+60000)return;
+    var k='fxdesk:reloaded',last=0;
+    try{last=+sessionStorage.getItem(k)||0}catch(e){}
+    if(last>=j.savedAt){
+      var b=$('#banner');b.hidden=false;
+      b.textContent='Newer rates are ready, but your browser is still showing a copy saved '+new Date(emb).toLocaleString('en-SG')+'. Press Ctrl+Shift+R (Cmd+Shift+R on a Mac) to force a refresh.';
+      return;
+    }
+    try{sessionStorage.setItem(k,String(j.savedAt))}catch(e){}
+    location.replace(location.pathname+'?v='+j.savedAt);
+  }).catch(function(){});
+})();
 initData();renderAll();
 if(window.FX_SNAPSHOT){$('#pastePanel').hidden=true}
 if(LOCAL){api('/api/health').then(function(h){SRC_LABEL=h.mode==='token'?'Live · Wise API (your token)':h.mode==='public'?'Live · Wise public rates':'';renderStatus()}).catch(function(){});loadWise(true);setInterval(function(){if(!document.hidden)loadWise(false)},5*60*1000)}
