@@ -1,13 +1,4 @@
 {
- "holdings": [
-  {
-   "id": "to6awb",
-   "ccy": "GBP",
-   "amount": 71.61,
-   "sgd": 125.08,
-   "date": "2026-11-08",
-   "note": "was 141.98 AUD"
-  }
- ],
+ "holdings": [],
  "targets": {}
 }
