@@ -23,6 +23,9 @@ METAL_ALERTS = False                # metals stay on the dashboard but never tri
 METAL_SPREAD_PCT = 2.0              # what your metal dealer charges each way. Wise does NOT sell metals.
 SWITCH_GAIN_PCT = 1.0               # alert when moving a holding straight into another currency looks this
                                     # much better than its own average, after the one conversion fee
+ALERT_MODE = "proven"               # "proven": only alert when a model beat a random walk out of sample
+                                    # "all": also send the old percentile alerts, which have no proven edge
+MODEL_REFRESH_HOURS = 24            # how often to refit and re-score the forecasting models
 COOLDOWN_HOURS = 24                 # don't repeat the same signal more often than this
 SUMMARY_HOUR_SGT = 8                # daily summary email around 8am Singapore time (None = off)
 # =============================================================================
@@ -32,6 +35,10 @@ from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 
+try:
+    import predict
+except Exception:
+    predict = None
 ROOT = Path(__file__).parent
 DATA, DOCS, OUT = ROOT / "data", ROOT / "site", ROOT / "out"
 BASE, DAY_MS, SGT = "SGD", 86400000, timezone(timedelta(hours=8))
@@ -276,6 +283,75 @@ def both_ways(a):
     return f"1 SGD = {fmt(a['cur'])} {c}, and 1 {c} = S${a['inv']:,.4f}"
 
 
+# ------------------------------------------------------------------ forecasts, scored out of sample
+MODEL = ROOT / "data" / "model.json"
+def demo_ref(c, n=3000):
+    rnd, lg = random.Random(c + "ref"), [0.0]
+    for _ in range(n - 1):
+        lg.append(lg[-1] + rnd.gauss(0, 0.0045))
+    lvl, end = DEMO_LEVEL.get(c, 1.0), lg[-1]
+    d, ds = date.today() - timedelta(days=int(n * 1.45)), []
+    while len(ds) < n:
+        if d.weekday() < 5:
+            ds.append(d.isoformat())
+        d += timedelta(days=1)
+    return ds, [lvl * math.exp(x - end) for x in lg]
+def model_cache(data, an):
+    """Refit and re-score at most once a day; hourly runs reuse the stored scorecard."""
+    if predict is None:
+        return {"error": "predict.py is missing", "pairs": {}}
+    cached = jload(MODEL, {})
+    if time.time() - cached.get("savedAt", 0) < MODEL_REFRESH_HOURS * 3600 and cached.get("pairs"):
+        return cached
+    out = {"savedAt": time.time(), "refYears": predict.REF_YEARS, "horizons": list(predict.HORIZONS), "pairs": {}}
+    for c, d in data.items():
+        if d.get("kind") == "metal" or c not in an:
+            continue
+        try:
+            ds, vs = demo_ref(c) if DEMO else predict.ref_history(BASE, c)
+        except Exception as e:
+            out["pairs"][c] = {"error": str(e)[:140]}
+            print(f"  {c} model: no reference history ({str(e)[:70]})")
+            continue
+        cost = (an[c]["f"] + (an[c]["fb"] or an[c]["f"])) / 100
+        try:
+            f = predict.forecast(c, vs, ds, cost)
+            f["gap"] = predict.gap_vs_reference(d["hist"], ds, vs)
+        except Exception as e:
+            out["pairs"][c] = {"error": str(e)[:140]}
+            continue
+        f["refDays"] = len(vs)
+        out["pairs"][c] = f
+        g, sk = f.get("gap"), f.get("error", "")
+        if "h" in f:
+            sk = ", ".join(f"{h}d " + (f["h"][h]["model"] if f["h"][h]["trusted"] else "no skill") for h in predict.HORIZONS)
+        print(f"  {c} model: {sk}" + (f" | Wise vs ECB median {g['median']:+.3f}%" if g else ""))
+    MODEL.parent.mkdir(exist_ok=True)
+    MODEL.write_text(json.dumps(out), encoding="utf-8")
+    return out
+def fc_of(models, c, h=28):
+    f = (models.get("pairs") or {}).get(c) or {}
+    hs = f.get("h") or {}
+    return hs.get(h) or hs.get(str(h))
+# ------------------------------------------------------------------ how past alerts actually turned out
+ALERTS = ROOT / "data" / "alerts.json"
+def log_alert(key, c, rate, cost):
+    a = jload(ALERTS, [])
+    a.append({"ts": time.time(), "key": key, "ccy": c, "rate": rate, "cost": cost})
+    ALERTS.parent.mkdir(exist_ok=True)
+    ALERTS.write_text(json.dumps(a[-500:]), encoding="utf-8")
+def score_alerts(an):
+    """Every past buy alert, marked against what the rate actually did, net of the round trip."""
+    a, now, out = jload(ALERTS, []), time.time(), {}
+    for h in (7, 14, 28):
+        res = [x["rate"] / an[x["ccy"]]["cur"] - 1 - x["cost"]
+               for x in a if now - x["ts"] >= h * 86400 and x["ccy"] in an]
+        if res:
+            out[str(h)] = {"n": len(res), "won": sum(1 for r in res if r > 0),
+                           "avg_pct": sum(res) / len(res) * 100, "total_pct": sum(res) * 100}
+    out["open"] = len([x for x in a if now - x["ts"] < 28 * 86400])
+    out["total"] = len(a)
+    return out
 # ------------------------------------------------------------------ wallet (holdings + alerts, edited from the dashboard)
 WALLET = ROOT / "wallet.json"
 
@@ -410,9 +486,23 @@ def switch_options(h, an, data, fees):
 
 
 # ------------------------------------------------------------------ signals
-def signals(an, data=None, fees=None):
-    out, now, data, fees = [], datetime.now(SGT), data or {}, fees or {}
+def model_says(models, c, cost, want_up=True):
+    """A trusted 28-day forecast whose expected move clears the round trip, or None."""
+    f = fc_of(models, c, 28)
+    if not f or not f.get("trusted"):
+        return None
+    mu = f["mu"]
+    if (mu > 0) != want_up or abs(mu) < cost:
+        return None
+    sc = (f.get("scores") or {}).get("models", {}).get(f.get("model"), {})
+    return (f"The 28-day model ({f['model']}) expects {mu:+.2%}, above the {cost:.2%} round trip. "
+            f"On {(f.get('scores') or {}).get('n', 0)} out-of-sample tests it called the direction right "
+            f"{sc.get('dir', 0):.0%} of the time (p={sc.get('p', 1):.3f}) and beat a random walk by "
+            f"{sc.get('skill', 0):.1%}. Likely range {fmt(f['lo'])}-{fmt(f['hi'])}.")
+def signals(an, data=None, fees=None, models=None):
+    out, now, data, fees, models = [], datetime.now(SGT), data or {}, fees or {}, models or {}
     held = {h["ccy"] for h in HOLDINGS}
+    proven = ALERT_MODE == "proven"
     for c, a in an.items():
         if a["kind"] == "metal" and not METAL_ALERTS:
             continue
@@ -422,7 +512,8 @@ def signals(an, data=None, fees=None):
                if a["kind"] == "metal" else
                f"{both_ways(a)}, better than {a['rank']:.0%} of the last {LOOKBACK_DAYS} days "
                f"(range {fmt(a['lo'])}-{fmt(a['hi'])}). Fee {a['f']:.2f}%.")
-        if a["verdict"] == "good" and c not in held:
+        mw = model_says(models, c, (a["f"] + (a["fb"] or a["f"])) / 100, want_up=False) if a["kind"] != "metal" else None
+        if a["verdict"] == "good" and c not in held and (mw or not proven):
             if a["kind"] == "metal":
                 out.append((f"BUY:{c}", f"Good time to buy {a['name'].lower()}",
                             why + f" Wise does not sell metals, so this is for whichever dealer you use."
@@ -431,7 +522,9 @@ def signals(an, data=None, fees=None):
                 out.append((f"SEND:{c}", f"Good day to send SGD to {c}", why))
             else:
                 out.append((f"BUY:{c}", f"Buy {c} with SGD", why + f" To profit when converting back, the rate must drop {a['be']:.2%} "
-                            f"({c} strengthening), after both fees. Next 7 days likely {fmt(a['r7'][0])}-{fmt(a['r7'][1])}."))
+                            f"({c} strengthening), after both fees. " + (mw or
+                            "No model has shown out-of-sample skill on this pair, so this is a percentile rule only - "
+                            "treat it as a coin flip that still costs you the fees.")))
         if a["kind"] == "metal" and a["verdict"] == "weak" and c in held:
             out.append((f"DEAR:{c}", f"{a['name']} is dearer than {1 - a['rank']:.0%} of the last {LOOKBACK_DAYS} days", why))
         if c in TARGETS and a["cur"] >= TARGETS[c]:
@@ -450,7 +543,8 @@ def signals(an, data=None, fees=None):
         txt = (f"{h['amount']:,.4g}{unit} sells back for S${back:,.2f} now (paid S${cost:,.2f}, {pnl:+.2%} after fees). "
                f"{both_ways(a)}.")
         for o in switch_options(h, an, data, fees)[:1]:
-            if o["rank"] >= BUY_RANK and o["net"] * 100 >= SWITCH_GAIN_PCT:
+            msw = model_says(models, o["to"], o["fee"] / 100, want_up=True)
+            if o["rank"] >= BUY_RANK and o["net"] * 100 >= SWITCH_GAIN_PCT and (msw or not proven):
                 out.append((f"SWITCH:{h['ccy']}>{o['to']}:{hid}",
                             f"Move your {h['ccy']} into {o['to']} ({o['net']:+.1%} vs its own average)",
                             f"1 {h['ccy']} buys {fmt(o['now'])} {o['to']} right now, better than {o['rank']:.0%} of the last "
@@ -458,7 +552,7 @@ def signals(an, data=None, fees=None):
                             f"{h['amount']:,.4g} {h['ccy']} straight into {o['to']} costs one {o['fee']:.2f}% fee (going through "
                             f"SGD would cost two) and leaves about {o['gets']:,.2f} {o['to']}. Your S${cost:,.2f} cost carries "
                             f"over, so you are still in profit only once that sells back above S${cost:,.2f}. This is a bet "
-                            f"that the {h['ccy']}/{o['to']} rate returns to its average - it may not."))
+                            f"that the {h['ccy']}/{o['to']} rate returns to its average - it may not. " + (msw or "")))
         if pnl * 100 >= TAKE_PROFIT_PCT:
             out.append((f"SELL:{h['ccy']}:{hid}", f"Sell {a['name'] if a['kind'] == 'metal' else h['ccy']} back to SGD: {pnl:+.2%}", txt))
         elif STOP_LOSS_PCT and pnl * 100 <= -STOP_LOSS_PCT:
@@ -582,13 +676,16 @@ def jload(p, default):
         return default
 
 
-def dashboard(data, an, sigs, label):
+def dashboard(data, an, sigs, label, models=None, track=None):
     note = ("Signals now: " + "; ".join(s[1] for s in sigs) + ".") if sigs else "No buy or sell signals right now."
+    models, track = models or {}, track or {}
     snap = {"app": "wise-fx-watch", "base": BASE, "savedAt": int(time.time() * 1000), "demo": DEMO, "label": label,
             "repo": os.environ.get("GITHUB_REPOSITORY", ""), "holdings": HOLDINGS, "targets": TARGETS,
+            "actions": [{"t": t, "x": x} for _, t, x in sigs],
             "takeProfit": TAKE_PROFIT_PCT, "maxHold": MAX_HOLD_DAYS, "buyRank": BUY_RANK, "switchGain": SWITCH_GAIN_PCT,
             "note": note + f" Checked {datetime.now(SGT):%d %b %H:%M} SGT; updates hourly.",
-            "metalSpread": METAL_SPREAD_PCT, "ozGrams": OZ_G,
+            "metalSpread": METAL_SPREAD_PCT, "ozGrams": OZ_G, "alertMode": ALERT_MODE,
+            "models": models, "track": track,
             "currencies": {c: {"hist": d["hist"], "live": {"t": d["live"][0], "v": d["live"][1]},
                                "hold": an[c]["kind"] == "metal" or c not in SEND_ONLY,
                                "kind": an[c]["kind"], "name": an[c]["name"],
@@ -661,8 +758,10 @@ def run():
                     q = wise_fee(pair[0], pair[1], round(h["amount"], 2))
                     if q:
                         fees[pair] = q
-    sigs = signals(an, data, fees)
-    dash = dashboard(data, an, sigs, label)
+    models = model_cache(data, an)
+    track = score_alerts(an)
+    sigs = signals(an, data, fees, models)
+    dash = dashboard(data, an, sigs, label, models, track)
 
     now, nowts = datetime.now(SGT), time.time()
     with open(DATA / "rates.csv", "a", newline="") as fh:
@@ -679,6 +778,9 @@ def run():
                 for k, t, _ in new:
                     state["sent"][k] = nowts
                     csv.writer(fh).writerow([now.isoformat(timespec="minutes"), k, t])
+                    c = k.split(":")[1].split(">")[0]
+                    if k.startswith("BUY:") and c in an and an[c]["kind"] != "metal":
+                        log_alert(k, c, an[c]["cur"], (an[c]["f"] + (an[c]["fb"] or an[c]["f"])) / 100)
     state["active"] = {k: True for k, _, _ in sigs if k in state["sent"] or k not in {n[0] for n in new}}
     if srcs != {"wise"} and not DEMO and state.get("warned_src") != str(now.date()):
         if send("Wise unreachable, using ECB fallback", "<p>Wise didn't answer, so these rates are ECB reference rates (close to Wise, "
@@ -686,6 +788,9 @@ def run():
             state["warned_src"] = str(now.date())
     if SUMMARY_HOUR_SGT is not None and now.hour >= SUMMARY_HOUR_SGT and state.get("summary") != str(now.date()):
         lines = "".join(f"<li>{t}: {x}</li>" for _, t, x in sigs) or "<li>No buy or sell signals today.</li>"
+        rec = "".join(f"<li>{v['n']} alerts have run {h} days: {v['won']} made money, average "
+                      f"{v['avg_pct']:+.2f}% after fees.</li>" for h, v in track.items() if isinstance(v, dict))
+        lines += ("<li><b>Track record so far</b><ul>" + rec + "</ul></li>") if rec else ""
         if send(f"daily summary {now:%d %b}", f"<h2 style='font:600 18px Arial'>Rates at {now:%H:%M} SGT</h2><ul>{lines}</ul>{tables(an)}"
                 f"<p style='color:#555'>Beats = share of the last {LOOKBACK_DAYS} days with a worse rate. Likely in 7d = 68% range.</p>", dash):
             state["summary"] = str(now.date())
