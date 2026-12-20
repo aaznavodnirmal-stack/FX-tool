@@ -15,12 +15,16 @@ BUY_RANK = 0.85                     # buy signal when today's rate beats 85% of 
 TAKE_PROFIT_PCT = 0.5               # sell signal when converting back gains this much after both fees
 STOP_LOSS_PCT = None                # e.g. 2.0 -> warning when a holding is down 2% after fees
 MAX_HOLD_DAYS = 60                  # reminder to review a holding after this many days
-TARGETS = {}                        # rate alerts (units per 1 SGD); also managed from the dashboard
+TARGETS = {}                        # buy alerts: units per 1 SGD, managed from the dashboard
+SELL_TARGETS = {}                   # sell alerts: SGD you would get back for 1 unit, after the fee
 HOLDINGS = []                       # normally managed from the dashboard (saved in wallet.json); used only if wallet.json is missing
 FEE_PCT = {"USD": .45, "EUR": .45, "GBP": .45, "AUD": .45, "JPY": .5, "MYR": .6, "INR": .7, "LKR": 1.0}
 METALS = ["XAU", "XAG", "XPT"]      # gold, silver, platinum (XPD = palladium). [] switches metals off.
 METAL_ALERTS = False                # metals stay on the dashboard but never trigger an email
 METAL_SPREAD_PCT = 2.0              # what your metal dealer charges each way. Wise does NOT sell metals.
+PLAN_DAYS = 28                      # how far ahead the plan looks
+PLAN_MIN_GAIN_PCT = 0.3             # only suggest a plan that beats doing nothing by this much
+PAIR_FEES_PER_RUN = 6               # how many A->B fee quotes to refresh each run
 SWITCH_GAIN_PCT = 1.0               # alert when moving a holding straight into another currency looks this
                                     # much better than its own average, after the one conversion fee
 ALERT_MODE = "proven"               # "proven": only alert when a model beat a random walk out of sample
@@ -335,6 +339,123 @@ def fc_of(models, c, h=28):
     f = (models.get("pairs") or {}).get(c) or {}
     hs = f.get("h") or {}
     return hs.get(h) or hs.get(str(h))
+# ------------------------------------------------------------------ what each hop really costs, each way
+PAIRFEES = ROOT / "data" / "fees.json"
+PAIRF = {}
+def pair_fees(an, wanted):
+    """Wise's own fee for each direction. A->B is not the mirror of B->A, so both are measured."""
+    global PAIRF
+    PAIRF = jload(PAIRFEES, {})
+    if DEMO:
+        return PAIRF
+    now, done = time.time(), 0
+    for k in wanted:
+        if done >= PAIR_FEES_PER_RUN:
+            break
+        if k in PAIRF and now - PAIRF[k].get("at", 0) < 7 * 86400:
+            continue
+        a, b = k.split(">")
+        if a not in an and a != BASE:
+            continue
+        amt = AMOUNT_SGD if a == BASE else round(AMOUNT_SGD * an[a]["cur"], 2)
+        q = wise_fee(a, b, max(1.0, amt))
+        done += 1
+        if q is not None:
+            PAIRF[k] = {"pct": q, "at": now}
+    if done:
+        PAIRFEES.parent.mkdir(exist_ok=True)
+        PAIRFEES.write_text(json.dumps(PAIRF, indent=1), encoding="utf-8")
+    return PAIRF
+def fee_ab(a, b, an):
+    """Percent charged to turn a into b, measured where possible."""
+    if a == b:
+        return 0.0
+    k = PAIRF.get(f"{a}>{b}")
+    if k:
+        return k["pct"]
+    if a == BASE:
+        return an[b]["f"]
+    if b == BASE:
+        return an[a]["fb"] or an[a]["f"]
+    return max(an[a]["fb"] or an[a]["f"], an[b]["f"])
+def fee_measured(a, b):
+    return f"{a}>{b}" in PAIRF
+# ------------------------------------------------------------------ a 28-day plan across every route
+def rate_path(c, an, models, days):
+    """Expected units of c per 1 SGD for each day ahead."""
+    if c == BASE:
+        return [1.0] * (days + 1)
+    cur = an[c]["cur"]
+    f = (models.get("pairs") or {}).get(c) or {}
+    pth = f.get("path") or []
+    if not pth:
+        return [cur] * (days + 1)
+    by = {int(p["d"]): float(p["v"]) for p in pth}
+    out, last = [], cur
+    for d in range(days + 1):
+        last = by.get(d, last)
+        out.append(last)
+    return out
+def plan_route(start, amount, an, models, days=PLAN_DAYS, flat=False):
+    """Best sequence of conversions to hold the most SGD at the end. Backwards induction."""
+    codes = [BASE] + [c for c in an if an[c]["kind"] != "metal" and not an[c]["send_only"]]
+    codes = list(dict.fromkeys(codes))
+    r = {c: ([1.0] * (days + 1) if c == BASE else
+             ([an[c]["cur"]] * (days + 1) if flat else rate_path(c, an, models, days))) for c in codes}
+    fee = {(a, b): fee_ab(a, b, an) / 100 for a in codes for b in codes if a != b}
+    V = {c: (1.0 if c == BASE else (1 - fee[(c, BASE)]) / r[c][days]) for c in codes}
+    act = [{} for _ in range(days + 1)]
+    for d in range(days - 1, -1, -1):
+        nv = {}
+        for c in codes:
+            best, who = V[c], None
+            for b in codes:
+                if b == c:
+                    continue
+                got = (1 - fee[(c, b)]) * r[b][d] / r[c][d] * V[b]
+                if got > best * 1.0000001:
+                    best, who = got, b
+            nv[c], act[d][c] = best, who
+        V = nv
+    steps, c, amt, today = [], start, amount, datetime.now(SGT).date()
+    for d in range(days):
+        b = act[d].get(c)
+        if b and b != c:
+            got = amt * (1 - fee[(c, b)]) * r[b][d] / r[c][d]
+            steps.append({"day": d, "date": (today + timedelta(days=d)).isoformat(), "from": c, "to": b,
+                          "fee": fee[(c, b)] * 100, "measured": fee_measured(c, b),
+                          "amount": round(amt, 4), "gets": round(got, 4),
+                          "rate": r[b][d] / r[c][d], "sgd": round(got / r[b][d], 2)})
+            amt, c = got, b
+    end_sgd = amt * (1 - (fee[(c, BASE)] if c != BASE else 0)) / r[c][days]
+    return {"start": start, "amount": amount, "steps": steps, "end_sgd": end_sgd, "ccy_end": c}
+def replay_flat(p, an):
+    """The same hops, if rates never move: what the plan costs in fees alone."""
+    amt, c = p["amount"], p["start"]
+    rate_of = lambda x: 1.0 if x == BASE else an[x]["cur"]
+    for st in p["steps"]:
+        b = st["to"]
+        amt = amt * (1 - fee_ab(c, b, an) / 100) * rate_of(b) / rate_of(c)
+        c = b
+    return amt * (1 - (fee_ab(c, BASE, an) / 100 if c != BASE else 0)) / rate_of(c)
+def make_plans(an, models):
+    held = [(h["ccy"], h["amount"]) for h in HOLDINGS
+            if h["ccy"] in an and an[h["ccy"]]["kind"] != "metal"] or [(BASE, float(AMOUNT_SGD))]
+    out = []
+    for c, amount in held:
+        if c != BASE and c not in an:
+            continue
+        p = plan_route(c, amount, an, models)
+        now_sgd = amount * (1 - (fee_ab(c, BASE, an) / 100 if c != BASE else 0)) / (1 if c == BASE else an[c]["cur"])
+        do_nothing = amount * (1 - (fee_ab(c, BASE, an) / 100 if c != BASE else 0)) / (
+            1 if c == BASE else rate_path(c, an, models, PLAN_DAYS)[PLAN_DAYS])
+        p.update({"now_sgd": now_sgd, "do_nothing": do_nothing, "if_flat": replay_flat(p, an),
+                  "gain_pct": (p["end_sgd"] / do_nothing - 1) * 100 if do_nothing else 0,
+                  "flat_cost_pct": (replay_flat(p, an) / now_sgd - 1) * 100 if now_sgd else 0,
+                  "trusted": any(((models.get("pairs") or {}).get(s["to"]) or {}).get("trusted_any")
+                                 for s in p["steps"]) if p["steps"] else False})
+        out.append(p)
+    return out
 # ------------------------------------------------------------------ forecasts you paste in from other sites
 EXT = []
 def ext_for(c, an):
@@ -409,10 +530,11 @@ WALLET = ROOT / "wallet.json"
 
 
 def load_wallet():
-    global HOLDINGS, TARGETS, EXT
+    global HOLDINGS, TARGETS, SELL_TARGETS, EXT
     w = jload(WALLET, None)
     if isinstance(w, dict):
         HOLDINGS, TARGETS = list(w.get("holdings", [])), dict(w.get("targets", {}))
+        SELL_TARGETS = dict(w.get("sellTargets", {}))
         EXT = list(w.get("forecasts", []))
 
 
@@ -480,6 +602,22 @@ def wallet_request():
             msg = f"Switched {h['amount']:g} {h['ccy']} into {amount:g} {to}. Your S${h.get('sgd', 0):g} cost carries over."
             h["note"] = f"was {h['amount']:g} {h['ccy']}"
             h["ccy"], h["amount"] = to, round(amount, 4)
+        elif act == "selltarget":
+            if not re.fullmatch("[A-Z]{3}", ccy):
+                raise ValueError("currency must be a 3-letter code")
+            w.setdefault("sellTargets", {})
+            if f.get("rate"):
+                if float(f["rate"]) <= 0:
+                    raise ValueError("rate must be positive")
+                w["sellTargets"][ccy] = float(f["rate"])
+                msg = f"Sell alert set: email when 1 {ccy} sells back for at least S${float(f['rate']):g}."
+            else:
+                w["sellTargets"].pop(ccy, None)
+                msg = f"Sell alert for {ccy} removed."
+        elif act == "reset":
+            n = len(w.get("holdings", []))
+            w["holdings"] = []
+            msg = f"Wallet cleared: {n} holding(s) removed. Alerts and forecasts were kept."
         elif act == "forecast":
             try:
                 r, d = float(f["rate"]), date.fromisoformat(f["date"])
@@ -605,7 +743,15 @@ def signals(an, data=None, fees=None, models=None):
         if a["kind"] == "metal" and a["verdict"] == "weak" and c in held:
             out.append((f"DEAR:{c}", f"{a['name']} is dearer than {1 - a['rank']:.0%} of the last {LOOKBACK_DAYS} days", why))
         if c in TARGETS and a["cur"] >= TARGETS[c]:
-            out.append((f"TARGET:{c}", f"{c} hit your target {fmt(TARGETS[c])}", why))
+            out.append((f"TARGET:{c}", f"{c} hit your buy target {fmt(TARGETS[c])}", why))
+        if c in SELL_TARGETS and a["kind"] != "metal":
+            back = (1 - (a["fb"] or a["f"]) / 100) / a["cur"]
+            if back >= SELL_TARGETS[c]:
+                amtd = sum(h["amount"] for h in HOLDINGS if h["ccy"] == c)
+                out.append((f"SELLTGT:{c}", f"{c} hit your sell target S${SELL_TARGETS[c]:g}",
+                            f"1 {c} sells back for S${back:,.4f} after the {(a['fb'] or a['f']):.2f}% fee"
+                            + (f", so your {amtd:,.4g} {c} is worth S${amtd * back:,.2f}." if amtd else ".")
+                            + f" {both_ways(a)}."))
     for i, h in enumerate(HOLDINGS):
         a, hid = an.get(h["ccy"]), h.get("id", i)
         if not a:
@@ -753,16 +899,18 @@ def jload(p, default):
         return default
 
 
-def dashboard(data, an, sigs, label, models=None, track=None, extsc=None):
+def dashboard(data, an, sigs, label, models=None, track=None, extsc=None, plans=None):
     note = ("Signals now: " + "; ".join(s[1] for s in sigs) + ".") if sigs else "No buy or sell signals right now."
-    models, track, extsc = models or {}, track or {}, extsc or {}
+    models, track, extsc, plans = models or {}, track or {}, extsc or {}, plans or []
     snap = {"app": "wise-fx-watch", "base": BASE, "savedAt": int(time.time() * 1000), "demo": DEMO, "label": label,
             "repo": os.environ.get("GITHUB_REPOSITORY", ""), "holdings": HOLDINGS, "targets": TARGETS,
+            "sellTargets": SELL_TARGETS,
             "actions": [{"t": t, "x": x} for _, t, x in sigs],
             "takeProfit": TAKE_PROFIT_PCT, "maxHold": MAX_HOLD_DAYS, "buyRank": BUY_RANK, "switchGain": SWITCH_GAIN_PCT,
             "note": note + f" Checked {datetime.now(SGT):%d %b %H:%M} SGT; updates hourly.",
             "metalSpread": METAL_SPREAD_PCT, "ozGrams": OZ_G, "alertMode": ALERT_MODE,
             "models": models, "track": track, "ext": EXT, "extScore": extsc,
+            "plans": plans, "planDays": PLAN_DAYS, "planMinGain": PLAN_MIN_GAIN_PCT, "pairFees": PAIRF,
             "gapNote": True,
             "currencies": {c: {"hist": d["hist"], "live": {"t": d["live"][0], "v": d["live"][1]},
                                "hold": an[c]["kind"] == "metal" or c not in SEND_ONLY,
@@ -842,6 +990,19 @@ def run():
                     if q:
                         fees[pair] = q
     models = model_cache(data, an)
+    want = []
+    for h in HOLDINGS:
+        for b in an:
+            if b != h["ccy"] and an.get(b, {}).get("kind") != "metal":
+                want += [f"{h['ccy']}>{b}", f"{b}>{h['ccy']}"]
+    want += [f"{BASE}>{c}" for c in an if an[c]["kind"] != "metal"]
+    want += [f"{c}>{BASE}" for c in an if an[c]["kind"] != "metal" and not an[c]["send_only"]]
+    pair_fees(an, list(dict.fromkeys(want)))
+    plans = make_plans(an, models)
+    for p in plans:
+        tag = " -> ".join([p["start"]] + [s2["to"] for s2 in p["steps"]]) or p["start"]
+        print(f"  plan {tag}: S${p['do_nothing']:.2f} doing nothing, S${p['end_sgd']:.2f} following it "
+              f"({p['gain_pct']:+.2f}%), {len(p['steps'])} hop(s)")
     track = score_alerts(an)
     extsc = score_forecasts(an)
     for c, a in an.items():
@@ -855,7 +1016,7 @@ def run():
         w["forecasts"] = EXT
         WALLET.write_text(json.dumps(w, indent=1), encoding="utf-8")
     sigs = signals(an, data, fees, models)
-    dash = dashboard(data, an, sigs, label, models, track, extsc)
+    dash = dashboard(data, an, sigs, label, models, track, extsc, plans)
 
     now, nowts = datetime.now(SGT), time.time()
     with open(DATA / "rates.csv", "a", newline="") as fh:
