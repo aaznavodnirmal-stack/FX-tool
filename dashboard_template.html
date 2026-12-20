@@ -7,7 +7,7 @@
 :root{
   --bg:#f2f5f4; --surface:#ffffff; --sunk:#e8eeeb; --ink:#14201c; --muted:#56665f; --line:#d5dedA;
   --accent:#2443b8; --accent-soft:#dfe5fa; --accent-ink:#ffffff;
-  --good:#16774a; --good-bg:#def2e6; --bad:#b1372b; --bad-bg:#f8e2de; --warn:#8d620c; --warn-bg:#f5ead2;
+  --pred:#d1344b; --good:#16774a; --good-bg:#def2e6; --bad:#b1372b; --bad-bg:#f8e2de; --warn:#8d620c; --warn-bg:#f5ead2;
   --f-display:"Bricolage Grotesque","Segoe UI",system-ui,sans-serif;
   --f-body:"Public Sans","Segoe UI",system-ui,-apple-system,sans-serif;
   --f-mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
@@ -16,12 +16,12 @@
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#0e1412; --surface:#161f1c; --sunk:#1c2724; --ink:#e4ebe8; --muted:#94a49e; --line:#2a3632;
   --accent:#93a8ff; --accent-soft:#1f2950; --accent-ink:#0e1412;
-  --good:#5ccf97; --good-bg:#12321f; --bad:#f08b7f; --bad-bg:#3b1c18; --warn:#e2b45c; --warn-bg:#382a0f;
+  --pred:#ff8599; --good:#5ccf97; --good-bg:#12321f; --bad:#f08b7f; --bad-bg:#3b1c18; --warn:#e2b45c; --warn-bg:#382a0f;
   color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0e1412; --surface:#161f1c; --sunk:#1c2724; --ink:#e4ebe8; --muted:#94a49e; --line:#2a3632;
   --accent:#93a8ff; --accent-soft:#1f2950; --accent-ink:#0e1412;
-  --good:#5ccf97; --good-bg:#12321f; --bad:#f08b7f; --bad-bg:#3b1c18; --warn:#e2b45c; --warn-bg:#382a0f;
+  --pred:#ff8599; --good:#5ccf97; --good-bg:#12321f; --bad:#f08b7f; --bad-bg:#3b1c18; --warn:#e2b45c; --warn-bg:#382a0f;
   color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5}
@@ -95,7 +95,14 @@ td.r,th.r{text-align:right}
 .legend i{display:inline-block;width:18px;height:0;border-top:2px solid var(--accent);vertical-align:middle;margin-right:6px}
 .legend i.ma{border-top:2px dashed var(--muted)}
 .legend i.band{height:10px;border:0;background:var(--accent-soft);border-radius:2px}
-.legend i.mod{border-top:2px dotted var(--accent)}
+.legend i.mod{border-top:2px solid var(--pred)}
+.step{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line)}
+.step:last-child{border-bottom:0}
+.step .when{min-width:8em;font-size:.82rem;color:var(--muted);font-weight:600;padding-top:3px}
+.step .mv{font-family:var(--f-display);font-size:1.02rem}
+.step .de{font-size:.86rem;color:var(--muted);margin-top:2px}
+.planhead{display:flex;flex-wrap:wrap;gap:16px 30px;align-items:baseline;padding-bottom:13px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.planhead .big2{font-family:var(--f-mono);font-size:1.45rem;font-variant-numeric:tabular-nums}
 .legend i.ext{border-top:2px solid var(--warn)}
 .chartbox{position:relative;width:100%}
 .chartbox svg{display:block;width:100%;height:auto;overflow:visible}
@@ -117,6 +124,17 @@ td.r,th.r{text-align:right}
 details summary{cursor:pointer;font-weight:600}
 textarea{width:100%;min-height:110px;font-family:var(--f-mono);font-size:.8rem}
 .cols2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media (max-width:1000px){.cols3{grid-template-columns:minmax(0,1fr)}}
+.gantt{display:flex;flex-direction:column;gap:7px;margin:16px 0 6px}
+.gaxis{position:relative;height:16px;margin-left:6em}
+.gaxis span{position:absolute;transform:translateX(-50%);font-size:.72rem;color:var(--muted);white-space:nowrap}
+.grow{display:flex;align-items:center;gap:10px}
+.glab{width:6em;flex:0 0 auto;font-family:var(--f-mono);font-size:.84rem;text-align:right;color:var(--muted)}
+.gtrack{position:relative;flex:1 1 auto;min-width:0;height:32px;background:var(--sunk);border-radius:7px}
+.gbar{position:absolute;top:3px;bottom:3px;border-radius:6px;background:var(--accent);color:var(--accent-ink);font-size:.79rem;font-weight:600;display:flex;align-items:center;padding:0 9px;white-space:nowrap;overflow:hidden;min-width:2.5em}
+.gbar.home{background:var(--good)}
+.gnow{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--pred);border-radius:1px}
 @media (max-width:760px){.cols2{grid-template-columns:minmax(0,1fr)}}
 footer{font-size:.82rem;color:var(--muted);display:flex;flex-direction:column;gap:6px;max-width:90ch}
 .mt{margin-top:10px}
@@ -178,7 +196,9 @@ details.why p{margin-top:8px;max-width:88ch}
   <div class="small muted" id="nowWhen"></div>
 
   <section id="moneySec" aria-labelledby="moneyH">
-    <div class="sechead"><h2 id="moneyH">Your money</h2><span class="small muted">Everything you hold in Wise, valued in SGD</span></div>
+    <div class="sechead"><h2 id="moneyH">Your money</h2>
+      <div class="pick"><label class="field" style="flex-direction:row;align-items:center;gap:8px">Show in<select id="wUnit"></select></label>
+      <span class="small muted" id="wUnitNote"></span></div></div>
     <div class="hero">
       <div class="heroL">
         <div class="eyebrow">Worth today, after fees</div>
@@ -205,7 +225,7 @@ details.why p{margin-top:8px;max-width:88ch}
       </table></div>
     </div>
 
-    <div class="cols2">
+    <div class="cols3">
       <div class="panel">
         <h3>Add money you bought in Wise</h3>
         <div class="formrow mt">
@@ -218,15 +238,36 @@ details.why p{margin-top:8px;max-width:88ch}
         <p class="small muted mt" id="hMsg">Adding or removing opens a GitHub page with the details already filled in. Press <b>Submit new issue</b> there and this page updates within a few minutes.</p>
       </div>
       <div class="panel">
-        <h3>Tell me when a rate is reached</h3>
+        <h3>Convert what you hold</h3>
         <div class="formrow mt">
-          <label class="field">When 1 SGD buys<select id="tCcy"></select></label>
+          <label class="field">From<select id="xFrom"></select></label>
+          <label class="field">Into<select id="xTo"></select></label>
+          <label class="field">Amount received<input id="xAmt" type="number" min="0" step="any" placeholder="22.47"></label>
+          <button id="xDo" class="primary" type="button">Record conversion</button>
+        </div>
+        <p class="preview mt" id="xPrev"></p>
+        <div class="formrow mt"><button id="wReset" type="button">Clear the whole wallet</button></div>
+      </div>
+      <div class="panel">
+        <h3>Alerts</h3>
+        <div class="formrow mt">
+          <label class="field">Buy: when 1 SGD buys<select id="tCcy"></select></label>
           <label class="field">at least<input id="tRate" type="number" min="0" step="any" placeholder="1.15"></label>
-          <button id="tAdd" type="button">Add alert</button>
+          <button id="tAdd" type="button">Add</button>
+        </div>
+        <div class="formrow mt">
+          <label class="field">Sell: when 1<select id="sCcy"></select></label>
+          <label class="field">sells back for at least S$<input id="sRate" type="number" min="0" step="any" placeholder="1.52"></label>
+          <button id="sAdd" type="button">Add</button>
         </div>
         <div class="bals mt" id="tList"></div>
       </div>
     </div>
+  </section>
+
+  <section id="planSec" aria-labelledby="planH">
+    <div class="sechead"><h2 id="planH">Your 28-day plan</h2><span class="small muted" id="planNote"></span></div>
+    <div id="planBody"></div>
   </section>
 
   <section id="boardSec" aria-labelledby="boardH">
@@ -740,8 +781,9 @@ function renderDetail(){
   }
   $('#legendRate').textContent=S.invert?'1 '+c+' in SGD':'1 SGD in '+c;
   var mfl=modelFc(c,CHART_DAYS),exl=extFor(c).filter(function(e){return e.t>Date.now()});
-  $('#legMod').hidden=!(mfl&&Math.abs(mfl.mu_raw||0)>1e-6);
-  $('#legModT').textContent=(mfl&&mfl.trusted)?'Model view (proven)':'Model view (not proven)';
+  var pf2=((SNAP&&SNAP.models&&SNAP.models.pairs)||{})[c];
+  $('#legMod').hidden=!(pf2&&pf2.path&&pf2.path.length>1);
+  $('#legModT').textContent=(mfl&&mfl.trusted)?'Predicted path (proven)':'Predicted path (not proven)';
   $('#legExt').hidden=!exl.length;
   var N28=CHART_DAYS,vv=a.vals.slice(-N28),avg28=mean(vv),mf28=modelFc(c,N28);
   var trust28=!!(mf28&&mf28.trusted),rawMu=(mf28&&mf28.mu_raw)||0;
@@ -788,7 +830,9 @@ function drawChart(a){
   var NX=Math.max(N,ext.length?Math.ceil((ext[ext.length-1].t-lastT)/DAY)+2:0);
   for(var d=0;d<=NX;d++){var k=d/N,sd=sN*Math.sqrt(k),ctr=a.cur*Math.exp(mu*Math.min(k,1));
     fc.push([lastT+d*DAY,TV(ctr),TV(ctr*Math.exp(-sd)),TV(ctr*Math.exp(sd)),TV(ctr*Math.exp(-2*sd)),TV(ctr*Math.exp(2*sd))])}
-  var mp=[];for(var q=0;q<=N;q++){mp.push([lastT+q*DAY,TV(a.cur*Math.exp(((mf&&mf.mu_raw)||0)*q/N))])}
+  var pf=((SNAP&&SNAP.models&&SNAP.models.pairs)||{})[a.c],pth=(pf&&pf.path)||null,mp=[];
+  if(pth&&pth.length){pth.forEach(function(q){if(q.d<=N)mp.push([lastT+q.d*DAY,TV(q.v)])})}
+  else{for(var q=0;q<=N;q++){mp.push([lastT+q*DAY,TV(a.cur*Math.exp(((mf&&mf.mu_raw)||0)*q/N))])}}
   var ys=pts.map(function(p){return p[1]}).concat(fc.map(function(f){return f[4]}),fc.map(function(f){return f[5]}),ext.map(function(e){return TV(e.v)}),mp.map(function(q){return q[1]}));
   var y0=Math.min.apply(null,ys),y1=Math.max.apply(null,ys),pad=(y1-y0)*0.06||y0*0.01;y0-=pad;y1+=pad;
   var x0=pts[0][0],x1=Math.max(fc[fc.length-1][0],ext.length?ext[ext.length-1].t:0);
@@ -811,7 +855,8 @@ function drawChart(a){
     '<line x1="'+cx.toFixed(1)+'" x2="'+cx.toFixed(1)+'" y1="'+m.t+'" y2="'+(H-m.b)+'" stroke="var(--line)" stroke-width="1"/>'+
     '<text x="'+(cx+6).toFixed(1)+'" y="'+(m.t+10)+'" font-size="11" fill="var(--muted)">from here on, a forecast</text>'+
     (ma.length?'<path d="'+line(ma,1)+'" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="5 4"/>':'')+
-    ((mf&&Math.abs(mf.mu_raw||0)>1e-6)?'<path d="'+mp.map(function(q,i){return (i?'L':'M')+X(q[0]).toFixed(1)+' '+Y(q[1]).toFixed(1)}).join('')+'" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="2 3" opacity=".85"/>':'')+
+    (mp.length>1?'<path d="'+mp.map(function(q,i){return (i?'L':'M')+X(q[0]).toFixed(1)+' '+Y(q[1]).toFixed(1)}).join('')+'" fill="none" stroke="var(--pred)" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>'+
+      '<circle cx="'+X(mp[mp.length-1][0]).toFixed(1)+'" cy="'+Y(mp[mp.length-1][1]).toFixed(1)+'" r="4" fill="var(--pred)" stroke="var(--surface)" stroke-width="2"/>':'')+
     (ext.length?'<path d="'+[[lastT,TV(a.cur)]].concat(ext.map(function(e){return [e.t,TV(e.v)]})).map(function(q,i){return (i?'L':'M')+X(q[0]).toFixed(1)+' '+Y(q[1]).toFixed(1)}).join('')+'" fill="none" stroke="var(--warn)" stroke-width="2.2" stroke-linejoin="round"/>'+
       ext.map(function(e){return '<circle cx="'+X(e.t).toFixed(1)+'" cy="'+Y(TV(e.v)).toFixed(1)+'" r="4.5" fill="var(--warn)" stroke="var(--surface)" stroke-width="2"><title>'+esc(e.src+': '+fr(e.v)+' on '+e.date)+'</title></circle>'}).join(''):'')+
     '<path d="'+line(pts,1)+'" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'+
@@ -1022,15 +1067,77 @@ function drawPf(){
     '<text x="'+m.l+'" y="'+(H-6)+'" font-size="10" fill="var(--muted)">'+new Date(pts[0][0]).toLocaleDateString('en-SG',{day:'numeric',month:'short'})+'</text>'+
     '<text x="'+(W-m.r)+'" y="'+(H-6)+'" font-size="10" fill="var(--muted)" text-anchor="end">today</text></svg>';
 }
+function planRows(p){
+  if(!p.steps.length)return '<div class="step"><span class="when">All 28 days</span><div><span class="mv">Hold '+esc(p.start)+', do nothing</span>'+
+    '<div class="de">No route beats sitting still once the fees are counted.</div></div></div>';
+  return p.steps.map(function(st){
+    return '<div class="step"><span class="when">'+esc(new Date(st.date+'T00:00:00Z').toLocaleDateString('en-SG',{day:'numeric',month:'short'}))+
+      (st.day?' <span class="small">+'+st.day+'d</span>':' <span class="small">today</span>')+'</span><div>'+
+      '<span class="mv">'+esc(amt(st.amount,st.from))+' \u2192 '+esc(amt(st.gets,st.to))+'</span>'+
+      '<div class="de">1 '+esc(st.from)+' buys '+fr(st.rate)+' '+esc(st.to)+' \u00b7 fee '+st.fee.toFixed(2)+'% ('+
+      (st.measured?'quoted by Wise':'estimated')+') \u00b7 worth about '+money(st.sgd,'SGD')+'</div></div></div>';
+  }).join('');
+}
+function renderPlan(){
+  var ps=(SNAP&&SNAP.plans)||[],days=(SNAP&&SNAP.planDays)||28,minG=(SNAP&&SNAP.planMinGain)||0.3;
+  var box=$('#planBody');
+  if(!ps.length){box.innerHTML='<div class="strip"><b>No plan yet.</b><p>Add what you hold below and a '+days+'-day plan appears here.</p></div>';return}
+  box.innerHTML=ps.map(function(p){
+    var good=p.gain_pct>=minG,cost=Math.abs(p.flat_cost_pct||0),risky=cost>=p.gain_pct-0.0001;
+    return '<div class="panel" style="margin-bottom:14px">'+
+      '<div class="planhead">'+
+        '<div><div class="eyebrow">Doing nothing</div><div class="big2">'+money(p.do_nothing,'SGD')+'</div></div>'+
+        '<div><div class="eyebrow">Following this plan</div><div class="big2 '+(good?'pos':'')+'">'+money(p.end_sgd,'SGD')+'</div></div>'+
+        '<div><div class="eyebrow">Difference</div><div class="big2 '+(p.gain_pct>0?'pos':'neg')+'">'+(p.gain_pct>=0?'+':'')+p.gain_pct.toFixed(2)+'%</div></div>'+
+        '<div><div class="eyebrow">Starting from</div><div class="big2">'+esc(amt(p.amount,p.start))+'</div></div>'+
+        (cost>0.005?'<div><div class="eyebrow">Costs in fees if wrong</div><div class="big2 neg">\u2212'+cost.toFixed(2)+'%</div></div>':'')+
+        (risky&&cost>0.005?'<div><span class="pill bad">Risks more than it chases</span></div>':'')+
+      '</div>'+gantt(p,(SNAP&&SNAP.planDays)||28)+planRows(p)+
+      '<p class="truth mt">'+(p.trusted
+        ? '<b>Part of this route uses a model that beat a random walk out of sample.</b> It is still a probability, not a promise.'
+        : '<b>This plan rests on forecasts that have not beaten \u201cassume no change\u201d on past data.</b> It is the best guess available, not a reason to trade.')+
+      ' '+((p.now_sgd-p.if_flat>0.005)
+        ? 'If rates simply stay where they are, these same hops end with <b>'+money(p.if_flat,'SGD')+'</b> instead of '+money(p.now_sgd,'SGD')+
+          ', so the detour costs <b>'+cost.toFixed(2)+'%</b> in fees. It chases '+p.gain_pct.toFixed(2)+'%.'+
+          (risky?' <b>That is a worse bet than it looks: the fees you pay for being wrong are larger than the gain you are chasing.</b>':'')
+        : 'If rates simply stay where they are it costs you nothing extra, because it is the same single conversion you would make anyway.')+
+      '</p></div>';
+  }).join('');
+  $('#planNote').textContent='Best route over the next '+days+' days, fees counted separately in each direction';
+}
+function wUnit(){var u=S.wunit||BASE;return (u===BASE||(S.cur[u]&&isFinite(rate(u))))?u:BASE}
+function disp(sgd){var u=wUnit();if(u===BASE)return money(sgd,BASE);var r=rate(u);return isFinite(r)?money(sgd*r,u):money(sgd,BASE)}
+function dispNum(sgd){var u=wUnit();if(u===BASE)return sgd;var r=rate(u);return isFinite(r)?sgd*r:sgd}
+function gantt(p,days){
+  var segs=[],cur=p.start,from=0,amount=p.amount;
+  p.steps.forEach(function(st){segs.push({c:cur,a:from,b:st.day,amt:amount});cur=st.to;from=st.day;amount=st.gets});
+  segs.push({c:cur,a:from,b:days,amt:amount});
+  var ticks='';
+  for(var d=0;d<=days;d+=7){
+    var dt=new Date(Date.now()+d*DAY);
+    ticks+='<span style="left:'+(d/days*100).toFixed(2)+'%">'+(d?dt.toLocaleDateString('en-SG',{day:'numeric',month:'short'}):'today')+'</span>';
+  }
+  var rows=segs.map(function(g){
+    var w=Math.max(3,(g.b-g.a)/days*100),l=g.a/days*100;
+    return '<div class="grow"><span class="glab">'+esc(g.c)+'</span><div class="gtrack">'+
+      '<div class="gbar'+(g.c===BASE?' home':'')+'" style="left:'+l.toFixed(2)+'%;width:'+w.toFixed(2)+'%" title="'+esc(amt(g.amt,g.c)+', day '+g.a+' to '+g.b)+'">'+
+      esc(amt(g.amt,g.c))+'</div>'+(l<0.5?'<div class="gnow" style="left:0"></div>':'')+'</div></div>';
+  }).join('');
+  return '<div class="gantt"><div class="gaxis">'+ticks+'</div>'+rows+'</div>';
+}
 function renderMoney(){
   var worth=0,paid=0,miss=0;
   HOLD.forEach(function(h){var r=rate(h.ccy);if(S.cur[h.ccy]&&isFinite(r)&&r){worth+=h.amount*(1-feeBack(h.ccy))/r;paid+=h.sgd||0}else miss++});
   var pl=worth-paid;
-  $('#wValue').textContent=money(worth,'SGD');
-  $('#wPnl').innerHTML=HOLD.length?('You paid '+money(paid,'SGD')+' · <span class="'+(pl>0.005?'pos':pl<-0.005?'neg':'muted')+'">'+(pl>=0?'+':'')+money(pl,'SGD')+(paid?' ('+pct(worth/paid-1)+')':'')+'</span>'+(miss?' · '+miss+' not tracked':''))
+  var us=$('#wUnit'),ul=[BASE].concat(fxCodes()),uk=wUnit();
+  us.innerHTML=ul.map(function(c){return '<option value="'+esc(c)+'">'+esc(c)+'</option>'}).join('');
+  us.value=uk;
+  $('#wUnitNote').textContent=uk===BASE?'Profit and planning are always worked out in SGD':'Display only \u2014 profit and planning are still worked out in SGD';
+  $('#wValue').textContent=disp(worth);
+  $('#wPnl').innerHTML=HOLD.length?('You paid '+disp(paid)+' · <span class="'+(pl>0.005?'pos':pl<-0.005?'neg':'muted')+'">'+(pl>=0?'+':'')+disp(pl)+(paid?' ('+pct(worth/paid-1)+')':'')+'</span>'+(miss?' · '+miss+' not tracked':''))
     :'<span class="muted">Nothing added yet. Use the form below after you buy a currency in Wise.</span>';
   $('#wBals').innerHTML=HOLD.map(function(h){var r=rate(h.ccy),v=(S.cur[h.ccy]&&isFinite(r)&&r)?h.amount/r:NaN;
-    return '<span class="bal">'+esc(amt(h.amount,h.ccy))+(isFinite(v)?' <span class="small muted">'+money(v*(1-feeBack(h.ccy)),'SGD')+'</span>':'')+'</span>'}).join('');
+    return '<span class="bal">'+esc(amt(h.amount,h.ccy))+(isFinite(v)?' <span class="small muted">'+disp(v*(1-feeBack(h.ccy)))+'</span>':'')+'</span>'}).join('');
   drawPf();
 }
 function renderHoldings(){
@@ -1045,18 +1152,28 @@ function renderHoldings(){
     var st=pnl*100>=TP?['good','Take profit']:days>=MAXHOLD?['bad','Held '+days+' days']:['mid','Hold'];
     var tgt=isMetal(c)?'S$'+(1/need).toFixed((1/need)<10?3:2)+'/g <span class="small muted">(now S$'+(1/r).toFixed((1/r)<10?3:2)+')</span>'
                       :fr(need)+' '+esc(c)+' <span class="small muted">(now '+fr(r)+')</span>';
-    return '<tr><td>'+name+'</td><td class="r num">'+amt(h.amount,c)+'</td><td class="r num">'+money(h.sgd,'SGD')+'</td><td class="r num">'+money(back,'SGD')+'</td>'+
+    return '<tr><td>'+name+'</td><td class="r num">'+amt(h.amount,c)+'</td><td class="r num">'+disp(h.sgd)+'</td><td class="r num">'+disp(back)+'</td>'+
       '<td class="r num '+(pnl>0?'pos':pnl<0?'neg':'')+'">'+pct(pnl)+'</td><td class="r num">'+tgt+'</td>'+
       '<td><span class="pill '+st[0]+'">'+st[1]+'</span></td><td>'+btn+'</td></tr>';
   });
   if(!rows.length)rows=['<tr><td colspan="8" class="muted">Nothing yet \u2014 add your first holding with the form below.</td></tr>'];
-  else if(HOLD.length>1&&tp)rows.push('<tr><td><b>Total</b></td><td></td><td class="r num">'+money(tp,'SGD')+'</td><td class="r num">'+money(tw,'SGD')+'</td><td class="r num '+(tw>tp?'pos':'neg')+'">'+pct(tw/tp-1)+'</td><td colspan="3"></td></tr>');
+  else if(HOLD.length>1&&tp)rows.push('<tr><td><b>Total</b></td><td></td><td class="r num">'+disp(tp)+'</td><td class="r num">'+disp(tw)+'</td><td class="r num '+(tw>tp?'pos':'neg')+'">'+pct(tw/tp-1)+'</td><td colspan="3"></td></tr>');
   $('#holdTbl tbody').innerHTML=rows.join('');
   var hs=$('#hCcy'),keep=hs.value||'AUD',list=codes().filter(function(c){return S.cur[c].hold});
   hs.innerHTML=list.map(function(c){return '<option value="'+esc(c)+'">'+esc(c)+(isMetal(c)?' \u2014 '+esc(NAMES[c]||'')+' (grams)':'')+'</option>'}).join('');if(list.indexOf(keep)>=0)hs.value=keep;
   var ts=$('#tCcy'),tk=ts.value;ts.innerHTML=codes().map(function(c){return '<option>'+esc(c)+'</option>'}).join('');if(tk&&S.cur[tk])ts.value=tk;
-  var tl=Object.keys(TARGS).map(function(c){return '<span class="bal">'+esc(c)+' \u2265 '+fr(TARGS[c])+' <button type="button" data-untarget="'+esc(c)+'" aria-label="Remove alert for '+esc(c)+'">\u00d7</button></span>'});
+  var tl=Object.keys(TARGS).map(function(c){return '<span class="bal">buy '+esc(c)+' \u2265 '+fr(TARGS[c])+' <button type="button" data-untarget="'+esc(c)+'" aria-label="Remove buy alert for '+esc(c)+'">\u00d7</button></span>'});
+  var STG=(SNAP&&SNAP.sellTargets)||{};
+  tl=tl.concat(Object.keys(STG).map(function(c){return '<span class="bal">sell '+esc(c)+' \u2265 S$'+(+STG[c]).toFixed(4)+' <button type="button" data-unsell="'+esc(c)+'" aria-label="Remove sell alert for '+esc(c)+'">\u00d7</button></span>'}));
   $('#tList').innerHTML=tl.join('')||'<span class="small muted">No alerts yet.</span>';
+  var ss=$('#sCcy'),sk=ss.value;ss.innerHTML=fxCodes().map(function(c){return '<option>'+esc(c)+'</option>'}).join('');if(sk&&S.cur[sk])ss.value=sk;
+  var xf=$('#xFrom'),xk=xf.value,hl=HOLD.filter(function(h){return !isMetal(h.ccy)});
+  xf.innerHTML=hl.map(function(h){return '<option value="'+esc(h.id||'')+'" data-c="'+esc(h.ccy)+'">'+esc(amt(h.amount,h.ccy))+'</option>'}).join('')||'<option value="">Nothing to convert</option>';
+  if(xk)xf.value=xk;
+  var fc0=(xf.selectedOptions[0]&&xf.selectedOptions[0].dataset.c)||'';
+  var xt=$('#xTo'),tk=xt.value;xt.innerHTML=[BASE].concat(fxCodes()).filter(function(c){return c!==fc0}).map(function(c){return '<option>'+esc(c)+'</option>'}).join('');
+  if(tk&&tk!==fc0)xt.value=tk;
+  xPrev();
 }
 if($('#hDate'))$('#hDate').value=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
 $('#hCcy').addEventListener('change',function(){$('#hUnit').textContent=isMetal(this.value)?'grams':'units of that currency'});
@@ -1071,7 +1188,12 @@ $('#holdTbl').addEventListener('click',function(e){var b=e.target.closest('butto
 $('#sw').addEventListener('click',function(e){var b=e.target.closest('button[data-sw]');if(!b)return;
   openIssue('FX wallet: switch '+b.dataset.from+' to '+b.dataset.to,{action:'switch',id:b.dataset.sw,ccy:b.dataset.from,to:b.dataset.to,amount:b.dataset.get});
   $('#hMsg').textContent='GitHub opened in a new tab. Change the amount to exactly what Wise gave you, then click "Submit new issue".';});
-$('#tList').addEventListener('click',function(e){var b=e.target.closest('button[data-untarget]');if(!b)return;openIssue('FX wallet: remove alert '+b.dataset.untarget,{action:'target',ccy:b.dataset.untarget,rate:''})});
+$('#tList').addEventListener('click',function(e){
+  var b=e.target.closest('button[data-untarget]');
+  if(b){openIssue('FX wallet: remove buy alert '+b.dataset.untarget,{action:'target',ccy:b.dataset.untarget,rate:''});return}
+  var sb=e.target.closest('button[data-unsell]');
+  if(sb)openIssue('FX wallet: remove sell alert '+sb.dataset.unsell,{action:'selltarget',ccy:sb.dataset.unsell,rate:''});
+});
 
 function setEmpty(id,empty){var el=$(id);if(el){el.dataset.empty=empty?'1':'';el.hidden=!!empty}}
 function extFor(c){
@@ -1097,8 +1219,8 @@ function renderNow(){
     ? acts.map(function(a,i){return '<div class="act"><span class="n">'+(i+1)+'</span><div><b>'+esc(a.t)+'</b><p>'+esc(a.x)+'</p></div></div>'}).join('')
     : '<b>Nothing worth doing today.</b><p>No rate is far enough from its usual level to cover the Wise fees, and no forecast has earned the right to overrule that. If you need to convert anyway, the table below shows which rates are unusually good right now.</p>';
 }
-function renderAll(){renderStatus();renderNow();renderMoney();renderBoard();renderExt();renderDetail();renderTrack();renderForecast();renderMetals();renderBacktest();renderHoldings();renderSwitches();renderWallet();renderCfg()}
-function renderAnalysis(){renderStatus();renderNow();renderMoney();renderBoard();renderExt();renderDetail();renderTrack();renderForecast();renderMetals();renderBacktest();renderHoldings();renderSwitches();renderWallet()}
+function renderAll(){renderStatus();renderNow();renderPlan();renderMoney();renderBoard();renderExt();renderDetail();renderTrack();renderForecast();renderMetals();renderBacktest();renderHoldings();renderSwitches();renderWallet();renderCfg()}
+function renderAnalysis(){renderStatus();renderNow();renderPlan();renderMoney();renderBoard();renderExt();renderDetail();renderTrack();renderForecast();renderMetals();renderBacktest();renderHoldings();renderSwitches();renderWallet()}
 
 /* ---------- local app (live Wise) ---------- */
 function api(path){return fetch(path,{cache:'no-store'}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j})})}
@@ -1169,6 +1291,35 @@ $('#snapBtn').addEventListener('click',function(){
   var blob=new Blob([JSON.stringify(s)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='wise-snapshot-'+new Date().toISOString().slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();
   $('#snapMsg').textContent='Saved '+Object.keys(s.currencies).length+' currencies.'});
 $('#detailPick').addEventListener('change',function(){S.selected=this.value;saveS();renderDetail();renderBoard();renderMetals()});
+function xPrev(){
+  var o=$('#xFrom').selectedOptions[0],to=$('#xTo').value,el=$('#xPrev');
+  if(!o||!o.dataset.c||!to){el.textContent='';return}
+  var from=o.dataset.c,h=HOLD.filter(function(x){return (x.id||'')===$('#xFrom').value})[0];
+  if(!h){el.textContent='';return}
+  var rf=rate(from),rt=rate(to),fee=Math.max(feeBack(from),to===BASE?0:feeOut(to));
+  if(to===BASE)fee=feeBack(from);
+  if(!isFinite(rf)||!isFinite(rt)){el.textContent='';return}
+  var got=h.amount*(1-fee)*rt/rf;
+  if(!$('#xAmt').value)$('#xAmt').value=got.toFixed(to===BASE?2:4);
+  el.textContent='At today\u2019s rate '+amt(h.amount,from)+' becomes about '+amt(got,to)+' after a '+(fee*100).toFixed(2)+'% fee. Put in what Wise actually gave you.';
+}
+$('#xFrom').addEventListener('change',function(){$('#xAmt').value='';renderMoney();renderHoldings()});
+$('#xTo').addEventListener('change',function(){$('#xAmt').value='';xPrev()});
+$('#xDo').addEventListener('click',function(){
+  var id=$('#xFrom').value,o=$('#xFrom').selectedOptions[0],to=$('#xTo').value,a=+$('#xAmt').value;
+  if(!id||!to||!(a>0)){$('#hMsg').textContent='Pick a holding, a target currency and the amount you received.';return}
+  openIssue('FX wallet: switch '+o.dataset.c+' to '+to,{action:'switch',id:id,ccy:o.dataset.c,to:to,amount:a});
+  $('#hMsg').textContent='GitHub opened in a new tab. Press "Submit new issue" to record it.';
+});
+$('#wReset').addEventListener('click',function(){
+  openIssue('FX wallet: reset',{action:'reset'});
+  $('#hMsg').textContent='GitHub opened in a new tab. Submitting it clears every holding. Alerts and forecasts are kept.';
+});
+$('#sAdd').addEventListener('click',function(){
+  var c=$('#sCcy').value,r=+$('#sRate').value;if(!c||!(r>0))return;
+  openIssue('FX wallet: sell alert '+c,{action:'selltarget',ccy:c,rate:r});
+});
+$('#wUnit').addEventListener('change',function(){S.wunit=this.value;saveS();renderMoney();renderHoldings()});
 $('#eAdd').addEventListener('click',function(){
   var src=$('#eSrc').value.trim(),c=$('#eCcy').value,r=+$('#eRate').value,d=$('#eDate').value,dir=$('#eDir').value;
   if(!src||!c||!(r>0)||!d){$('#eMsg').textContent='Fill in the source, rate and date first.';return}
