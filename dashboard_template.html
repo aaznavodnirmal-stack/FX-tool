@@ -290,13 +290,18 @@ details.why p{margin-top:8px;max-width:88ch}
           <button type="button" data-dir="0" aria-pressed="true">SGD &#8594; unit</button>
           <button type="button" data-dir="1" aria-pressed="false">unit &#8594; SGD</button>
         </span>
+        <span class="seg" id="bandSw" role="group" aria-label="Show the uncertainty range">
+          <button type="button" data-band="1" aria-pressed="true">With range</button>
+          <button type="button" data-band="0" aria-pressed="false">Prediction only</button>
+        </span>
       </div>
     </div>
     <div class="detail">
       <div class="panel">
         <p class="summary" id="summary"></p>
-        <div class="legend" id="legend"><span><i></i><span id="legendRate">Rate</span></span><span><i class="ma"></i>30-day average</span><span><i class="band"></i>Where it could be in 28 days</span><span id="legMod" hidden><i class="mod"></i><span id="legModT">Model view</span></span><span id="legExt" hidden><i class="ext"></i>Forecasts you added</span></div>
+        <div class="legend" id="legend"><span><i></i><span id="legendRate">Rate</span></span><span><i class="ma"></i>30-day average</span><span id="legBand"><i class="band"></i>Where it could be in 28 days</span><span id="legMod" hidden><i class="mod"></i><span id="legModT">Model view</span></span><span id="legExt" hidden><i class="ext"></i>Forecasts you added</span></div>
         <div class="chartbox" id="chart"></div>
+        <p class="small muted mt" id="chartNote"></p>
       </div>
       <div class="panel stats" id="stats"></div>
     </div>
@@ -598,6 +603,12 @@ function backtest(c){
 }
 
 /* ---------- rendering ---------- */
+function versionWarn(){
+  var have=(SNAP&&SNAP.predictV)||0,need=(SNAP&&SNAP.predictNeed)||0;
+  if(!SNAP||!need||have>=need)return '';
+  return 'predict.py in your repository is version '+have+', but the rest of the tool expects version '+need+
+    '. The day-by-day forecast is switched off until you update that one file, which is why the predicted line looks straight.';
+}
 function renderStatus(){
   var srcs={};codes().forEach(function(c){if(data[c])srcs[data[c].src]=1});
   var chip=$('#modeChip');
@@ -610,6 +621,7 @@ function renderStatus(){
   var b=$('#banner');
   if(!LOCAL&&!srcs.pasted&&!srcs.wise){b.hidden=false;b.innerHTML='<b>These are simulated rates, not real ones.</b> Run the local app for live Wise data, or paste real Wise rates under <a href="#dataSec">Data and fees</a>.'}
   else if(b.dataset.err){b.hidden=false;b.textContent=b.dataset.err}
+  else if(versionWarn()){b.hidden=false;b.textContent=versionWarn()}
   else b.hidden=true;
 }
 function renderBoard(){
@@ -743,6 +755,8 @@ function pickCcy(c){
 }
 function renderDetail(){
   var mtl=isMetal(S.selected);
+  var bw=$('#bandSw');
+  if(bw)Array.prototype.forEach.call(bw.children,function(b){b.setAttribute('aria-pressed',(+b.dataset.band)===(S.band!==0?1:0)?'true':'false')});
   var sw=$('#dirSw');
   if(sw){
     sw.hidden=mtl;
@@ -785,6 +799,15 @@ function renderDetail(){
   $('#legMod').hidden=!(pf2&&pf2.path&&pf2.path.length>1);
   $('#legModT').textContent=(mfl&&mfl.trusted)?'Predicted path (proven)':'Predicted path (not proven)';
   $('#legExt').hidden=!exl.length;
+  $('#legBand').hidden=S.band===0;
+  var pf3=((SNAP&&SNAP.models&&SNAP.models.pairs)||{})[c],np=(pf3&&pf3.path&&pf3.path.length)||0;
+  var nt=np?((pf3.path.filter(function(x){return x.t}).length)):0;
+  if(versionWarn()){$('#chartNote').textContent=versionWarn();return}
+  $('#chartNote').textContent=np
+    ? 'Each of the '+(np-1)+' red points is a separate model, fitted for that day alone, so the line moves day to day. '+
+      (nt? nt+' of those days beat \u201cassume no change\u201d out of sample.'
+         : 'None of them beat \u201cassume no change\u201d out of sample, so the day-to-day wiggle is mostly fitting noise rather than a signal \u2014 read the overall level, not the bumps.')
+    : '';
   var N28=CHART_DAYS,vv=a.vals.slice(-N28),avg28=mean(vv),mf28=modelFc(c,N28);
   var trust28=!!(mf28&&mf28.trusted),rawMu=(mf28&&mf28.mu_raw)||0;
   var expect=a.cur*Math.exp(trust28?mf28.mu:rawMu);
@@ -833,7 +856,9 @@ function drawChart(a){
   var pf=((SNAP&&SNAP.models&&SNAP.models.pairs)||{})[a.c],pth=(pf&&pf.path)||null,mp=[];
   if(pth&&pth.length){pth.forEach(function(q){if(q.d<=N)mp.push([lastT+q.d*DAY,TV(q.v)])})}
   else{for(var q=0;q<=N;q++){mp.push([lastT+q*DAY,TV(a.cur*Math.exp(((mf&&mf.mu_raw)||0)*q/N))])}}
-  var ys=pts.map(function(p){return p[1]}).concat(fc.map(function(f){return f[4]}),fc.map(function(f){return f[5]}),ext.map(function(e){return TV(e.v)}),mp.map(function(q){return q[1]}));
+  var showBand=S.band!==0;
+  var ys=pts.map(function(p){return p[1]}).concat(ext.map(function(e){return TV(e.v)}),mp.map(function(q){return q[1]}));
+  if(showBand)ys=ys.concat(fc.map(function(f){return f[4]}),fc.map(function(f){return f[5]}));
   var y0=Math.min.apply(null,ys),y1=Math.max.apply(null,ys),pad=(y1-y0)*0.06||y0*0.01;y0-=pad;y1+=pad;
   var x0=pts[0][0],x1=Math.max(fc[fc.length-1][0],ext.length?ext[ext.length-1].t:0);
   function X(t){return m.l+(t-x0)/(x1-x0)*(W-m.l-m.r)}
@@ -849,14 +874,14 @@ function drawChart(a){
   var cx=X(lastT),cy=Y(TV(a.cur));
   var svg='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc((inv?(NAMES[a.c]||a.c)+' price in SGD per gram':BASE+' to '+a.c+' Wise rate')+', last '+show+' days, with a '+N+'-day likely range')+'">'+g+xt+
     '<line x1="'+m.l+'" x2="'+(W-m.r)+'" y1="'+(H-m.b)+'" y2="'+(H-m.b)+'" stroke="var(--muted)" stroke-width="1"/>'+
-    '<path d="'+band(4,5)+'" fill="var(--accent-soft)" opacity="0.7"/>'+
-    '<path d="'+band(2,3)+'" fill="var(--accent-soft)"/>'+
-    '<path d="'+line(fc,1)+'" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 4"/>'+
+    (showBand?'<path d="'+band(4,5)+'" fill="var(--accent-soft)" opacity="0.55"/>'+
+    '<path d="'+band(2,3)+'" fill="var(--accent-soft)"/>':'')+
+    (showBand?'<path d="'+line(fc,1)+'" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="4 4" opacity=".5"/>':'')+
     '<line x1="'+cx.toFixed(1)+'" x2="'+cx.toFixed(1)+'" y1="'+m.t+'" y2="'+(H-m.b)+'" stroke="var(--line)" stroke-width="1"/>'+
     '<text x="'+(cx+6).toFixed(1)+'" y="'+(m.t+10)+'" font-size="11" fill="var(--muted)">from here on, a forecast</text>'+
     (ma.length?'<path d="'+line(ma,1)+'" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="5 4"/>':'')+
     (mp.length>1?'<path d="'+mp.map(function(q,i){return (i?'L':'M')+X(q[0]).toFixed(1)+' '+Y(q[1]).toFixed(1)}).join('')+'" fill="none" stroke="var(--pred)" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>'+
-      '<circle cx="'+X(mp[mp.length-1][0]).toFixed(1)+'" cy="'+Y(mp[mp.length-1][1]).toFixed(1)+'" r="4" fill="var(--pred)" stroke="var(--surface)" stroke-width="2"/>':'')+
+      mp.map(function(q,i){return i?'<circle cx="'+X(q[0]).toFixed(1)+'" cy="'+Y(q[1]).toFixed(1)+'" r="'+(i===mp.length-1?4:2.4)+'" fill="var(--pred)"'+(i===mp.length-1?' stroke="var(--surface)" stroke-width="2"':'')+'><title>'+esc('day '+i+': '+FY(q[1]))+'</title></circle>':''}).join(''):'')+
     (ext.length?'<path d="'+[[lastT,TV(a.cur)]].concat(ext.map(function(e){return [e.t,TV(e.v)]})).map(function(q,i){return (i?'L':'M')+X(q[0]).toFixed(1)+' '+Y(q[1]).toFixed(1)}).join('')+'" fill="none" stroke="var(--warn)" stroke-width="2.2" stroke-linejoin="round"/>'+
       ext.map(function(e){return '<circle cx="'+X(e.t).toFixed(1)+'" cy="'+Y(TV(e.v)).toFixed(1)+'" r="4.5" fill="var(--warn)" stroke="var(--surface)" stroke-width="2"><title>'+esc(e.src+': '+fr(e.v)+' on '+e.date)+'</title></circle>'}).join(''):'')+
     '<path d="'+line(pts,1)+'" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'+
@@ -1329,6 +1354,7 @@ $('#eAdd').addEventListener('click',function(){
 $('#extTbl').addEventListener('click',function(e){var b=e.target.closest('button[data-unf]');if(!b)return;
   openIssue('FX wallet: remove forecast',{action:'unforecast',id:b.dataset.unf})});
 $('#dirSw').addEventListener('click',function(e){var b=e.target.closest('button[data-dir]');if(!b)return;S.invert=b.dataset.dir==='1';saveS();renderDetail()});
+$('#bandSw').addEventListener('click',function(e){var b=e.target.closest('button[data-band]');if(!b)return;S.band=+b.dataset.band;saveS();renderDetail()});
 var rT;window.addEventListener('resize',function(){clearTimeout(rT);rT=setTimeout(renderDetail,150)});
 
 /* ---------- boot ---------- */
