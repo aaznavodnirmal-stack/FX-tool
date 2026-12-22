@@ -24,12 +24,14 @@ METAL_ALERTS = False                # metals stay on the dashboard but never tri
 METAL_SPREAD_PCT = 2.0              # what your metal dealer charges each way. Wise does NOT sell metals.
 PLAN_DAYS = 28                      # how far ahead the plan looks
 PLAN_MIN_GAIN_PCT = 0.3             # only suggest a plan that beats doing nothing by this much
+PLAN_HOP_MARGIN_PCT = 0.15          # a hop must beat holding by this much, so the plan ignores noise
 PAIR_FEES_PER_RUN = 6               # how many A->B fee quotes to refresh each run
 SWITCH_GAIN_PCT = 1.0               # alert when moving a holding straight into another currency looks this
                                     # much better than its own average, after the one conversion fee
 ALERT_MODE = "proven"               # "proven": only alert when a model beat a random walk out of sample
                                     # "all": also send the old percentile alerts, which have no proven edge
 MODEL_REFRESH_HOURS = 24            # how often to refit and re-score the forecasting models
+PREDICT_MIN_VERSION = 5             # the predict.py this watch.py expects; older means no per-day forecast
 COOLDOWN_HOURS = 24                 # don't repeat the same signal more often than this
 SUMMARY_HOUR_SGT = 8                # daily summary email around 8am Singapore time (None = off)
 # =============================================================================
@@ -308,7 +310,11 @@ def model_cache(data, an):
     if (time.time() - cached.get("savedAt", 0) < MODEL_REFRESH_HOURS * 3600
             and cached.get("pairs") and cached.get("v") == getattr(predict, "VERSION", 1)):
         return cached
-    out = {"savedAt": time.time(), "v": getattr(predict, "VERSION", 1), "refYears": predict.REF_YEARS,
+    pv = getattr(predict, "VERSION", 1)
+    if pv < PREDICT_MIN_VERSION:
+        print(f"  WARNING: predict.py is version {pv}, this watch.py expects {PREDICT_MIN_VERSION}. "
+              f"The day-by-day forecast is switched off until predict.py is updated.")
+    out = {"savedAt": time.time(), "v": pv, "needV": PREDICT_MIN_VERSION, "refYears": predict.REF_YEARS,
            "horizons": list(predict.HORIZONS), "pairs": {}}
     for c, d in data.items():
         if d.get("kind") == "metal" or c not in an:
@@ -413,7 +419,7 @@ def plan_route(start, amount, an, models, days=PLAN_DAYS, flat=False):
                 if b == c:
                     continue
                 got = (1 - fee[(c, b)]) * r[b][d] / r[c][d] * V[b]
-                if got > best * 1.0000001:
+                if got > best * (1 + PLAN_HOP_MARGIN_PCT / 100):
                     best, who = got, b
             nv[c], act[d][c] = best, who
         V = nv
@@ -910,6 +916,7 @@ def dashboard(data, an, sigs, label, models=None, track=None, extsc=None, plans=
             "note": note + f" Checked {datetime.now(SGT):%d %b %H:%M} SGT; updates hourly.",
             "metalSpread": METAL_SPREAD_PCT, "ozGrams": OZ_G, "alertMode": ALERT_MODE,
             "models": models, "track": track, "ext": EXT, "extScore": extsc,
+            "predictV": getattr(predict, "VERSION", 0) if predict else 0, "predictNeed": PREDICT_MIN_VERSION,
             "plans": plans, "planDays": PLAN_DAYS, "planMinGain": PLAN_MIN_GAIN_PCT, "pairFees": PAIRF,
             "gapNote": True,
             "currencies": {c: {"hist": d["hist"], "live": {"t": d["live"][0], "v": d["live"][1]},
