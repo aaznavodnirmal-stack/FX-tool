@@ -6,8 +6,10 @@ Run `python predict.py` on its own to print the scorecard for every pair.
 import json, math, time, urllib.error, urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-VERSION = 2
-HORIZONS = (7, 14, 28)
+VERSION = 5
+PLAN_DAYS = 28
+HORIZONS = tuple(range(1, PLAN_DAYS + 1))
+KEY_HORIZONS = (7, 14, 28)
 REF_YEARS = 12
 MIN_TRAIN = 500
 MIN_INDEP = 30
@@ -133,13 +135,19 @@ class Gram:
         return _solve(A, self.c)
 def _pred(w, x):
     return sum(wi * xi for wi, xi in zip(w, x)) if w else 0.0
+def _ncdf(z):
+    return 0.5 * (1 + math.erf(z / math.sqrt(2)))
 def _binom_p(hits, n):
-    if n == 0:
+    """One-sided probability of getting at least this many right by chance. Exact when small."""
+    if n <= 0:
         return 1.0
-    return min(1.0, sum(math.comb(n, k) for k in range(hits, n + 1)) / 2.0 ** n)
-def walk_forward(vals, dates_iso, h, cost=0.009):
+    if n > 300:
+        z = (hits - 0.5 - n / 2) / math.sqrt(n / 4)
+        return max(0.0, min(1.0, 1 - _ncdf(z)))
+    return min(1.0, sum(math.comb(n, k) for k in range(max(0, hits), n + 1)) / float(1 << n))
+def walk_forward(vals, dates_iso, h, cost=0.009, built=None):
     """Fit on the past only, predict forward, keep test points h days apart so they are independent."""
-    X, Y, idx = build(vals, dates_iso, h)
+    X, Y, idx = built or build(vals, dates_iso, h)
     n = len(Y)
     if n < MIN_TRAIN + 4 * h:
         return None
@@ -238,10 +246,11 @@ def forecast(code, vals, dates_iso, cost=0.009, horizons=HORIZONS):
     today = date.today()
     out = {"ccy": code, "cur": vals[-1], "sigma_day": sd, "vol_month": vm, "h": {}}
     for h in horizons:
-        sc = walk_forward(vals, dates_iso, h, cost)
+        built = build(vals, dates_iso, h)
+        sc = walk_forward(vals, dates_iso, h, cost, built)
         mu = mu_raw = 0.0
         if sc:
-            X, Y, _ = build(vals, dates_iso, h)
+            X, Y, _ = built
             g = Gram(len(X[0]))
             for x, y in zip(X, Y):
                 g.add(x, y)
@@ -259,11 +268,26 @@ def forecast(code, vals, dates_iso, cost=0.009, horizons=HORIZONS):
         seas = sum(vm.get(((today.month - 1 + k // 30) % 12) + 1, 1.0) for k in range(0, h, 30))
         seas = seas / max(1, len(range(0, h, 30)))
         sig = sd * math.sqrt(h) * seas * event_mult(today, h)
-        out["h"][h] = {"mu": mu, "mu_raw": mu_raw, "model_raw": (sc or {}).get("best") or (sc or {}).get("top") or "", "sigma": sig, "lo": vals[-1] * math.exp(mu - sig),
-                       "hi": vals[-1] * math.exp(mu + sig), "mid": vals[-1] * math.exp(mu),
-                       "scores": sc, "trusted": bool(sc and sc["trusted"]),
-                       "model": (sc or {}).get("best") or "random walk",
-                       "vol_season": seas, "event_mult": event_mult(today, h)}
+        row = {"mu": mu, "mu_raw": mu_raw, "model_raw": (sc or {}).get("best") or (sc or {}).get("top") or "",
+               "sigma": sig, "lo": vals[-1] * math.exp(mu - sig), "hi": vals[-1] * math.exp(mu + sig),
+               "mid": vals[-1] * math.exp(mu), "trusted": bool(sc and sc["trusted"]),
+               "model": (sc or {}).get("best") or "random walk"}
+        if h in KEY_HORIZONS:
+            row.update({"scores": sc, "vol_season": seas, "event_mult": event_mult(today, h)})
+        elif sc:
+            row["n"], row["reason"] = sc["n"], sc.get("reason", "")
+        out["h"][h] = row
+    hs = sorted(out["h"])
+    lg_of = dict([(0, 0.0)] + [(h, out["h"][h]["mu_raw"]) for h in hs])
+    path = []
+    for d in sorted(lg_of):
+        lg, sdp = lg_of[d], sd * math.sqrt(d)
+        path.append({"d": d, "v": round(vals[-1] * math.exp(lg), 8),
+                     "lo": round(vals[-1] * math.exp(lg - sdp), 8),
+                     "hi": round(vals[-1] * math.exp(lg + sdp), 8),
+                     "t": bool(out["h"].get(d, {}).get("trusted"))})
+    out["path"] = path
+    out["trusted_any"] = any(out["h"][h]["trusted"] for h in hs)
     return out
 def main():
     import sys
