@@ -448,6 +448,7 @@ function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&am
 var store={get:function(k,d){try{var v=localStorage.getItem('fxdesk:'+k);return v?JSON.parse(v):d}catch(e){return d}},set:function(k,v){try{localStorage.setItem('fxdesk:'+k,JSON.stringify(v))}catch(e){}}};
 
 var CHART_DAYS=28;
+var MIN_SPAN=0.03;
 var METAL_NAMES={XAU:'Gold',XAG:'Silver',XPT:'Platinum',XPD:'Palladium'};
 var OZ_G=(window.FX_SNAPSHOT&&window.FX_SNAPSHOT.ozGrams)||31.1034768;
 var NAMES={XAU:'Gold',XAG:'Silver',XPT:'Platinum',XPD:'Palladium',USD:'US dollar',EUR:'Euro',GBP:'British pound',AUD:'Australian dollar',NZD:'New Zealand dollar',CAD:'Canadian dollar',CHF:'Swiss franc',JPY:'Japanese yen',HKD:'Hong Kong dollar',MYR:'Malaysian ringgit',CNY:'Chinese yuan',INR:'Indian rupee',LKR:'Sri Lankan rupee',THB:'Thai baht',IDR:'Indonesian rupiah',PHP:'Philippine peso',SGD:'Singapore dollar',KRW:'South Korean won',VND:'Vietnamese dong',AED:'UAE dirham'};
@@ -839,7 +840,7 @@ function renderDetail(){
 function niceStep(span,n){var raw=span/n,p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p;return (m<1.5?1:m<3?2:m<7?5:10)*p}
 function drawChart(a){
   var box=$('#chart');var W=Math.max(320,box.clientWidth||700),H=Math.round(Math.min(340,Math.max(240,W*0.42)));
-  var m={l:60,r:14,t:12,b:28};
+  var m={l:60,r:44,t:12,b:28};
   var inv=isMetal(a.c)||!!S.invert,mtl=isMetal(a.c);
   var TV=function(v){return inv?1/v:v};
   var FY=function(v){return mtl?'S$'+v.toFixed(v<10?3:2):(inv?'S$'+v.toFixed(v<0.01?6:4):fr(v))};
@@ -858,13 +859,26 @@ function drawChart(a){
   else{for(var q=0;q<=N;q++){mp.push([lastT+q*DAY,TV(a.cur*Math.exp(((mf&&mf.mu_raw)||0)*q/N))])}}
   var showBand=S.band!==0;
   var ys=pts.map(function(p){return p[1]}).concat(ext.map(function(e){return TV(e.v)}),mp.map(function(q){return q[1]}));
-  if(showBand)ys=ys.concat(fc.map(function(f){return f[4]}),fc.map(function(f){return f[5]}));
-  var y0=Math.min.apply(null,ys),y1=Math.max.apply(null,ys),pad=(y1-y0)*0.06||y0*0.01;y0-=pad;y1+=pad;
+  if(showBand)ys=ys.concat(fc.map(function(f){return f[2]}),fc.map(function(f){return f[3]}));
+  var base=TV(a.cur),need=0;
+  ys.forEach(function(v){if(isFinite(v)&&v>0)need=Math.max(need,Math.abs(v/base-1))});
+  need=Math.max(need,MIN_SPAN);
+  var LAD=[0.03,0.04,0.05,0.06,0.08,0.1,0.13,0.16,0.2,0.25,0.3,0.4,0.5],span=LAD[LAD.length-1];
+  for(var li=0;li<LAD.length;li++){if(LAD[li]>=need*1.06){span=LAD[li];break}}
+  var y0=base*(1-span),y1=base*(1+span);
   var x0=pts[0][0],x1=Math.max(fc[fc.length-1][0],ext.length?ext[ext.length-1].t:0);
   function X(t){return m.l+(t-x0)/(x1-x0)*(W-m.l-m.r)}
   function Y(v){return m.t+(1-(v-y0)/(y1-y0))*(H-m.t-m.b)}
-  var step=niceStep(y1-y0,4),g='';
-  for(var v=Math.ceil(y0/step)*step;v<=y1;v+=step){var yy=Y(v).toFixed(1);g+='<line x1="'+m.l+'" x2="'+(W-m.r)+'" y1="'+yy+'" y2="'+yy+'" stroke="var(--line)" stroke-width="1"/><text x="'+(m.l-8)+'" y="'+yy+'" dy="0.32em" text-anchor="end" font-size="11" fill="var(--muted)" font-family="var(--f-mono)">'+FY(v)+'</text>'}
+  var gstep=span/2,g='';
+  for(var gi2=-2;gi2<=2;gi2++){
+    var frac=gi2*gstep,v=base*(1+frac),yy=Y(v).toFixed(1),mid=gi2===0;
+    g+='<line x1="'+m.l+'" x2="'+(W-m.r)+'" y1="'+yy+'" y2="'+yy+'" stroke="var(--'+(mid?'muted':'line')+')" stroke-width="1"'+(mid?' opacity=".45"':'')+'/>'+
+       '<text x="'+(m.l-8)+'" y="'+yy+'" dy="0.32em" text-anchor="end" font-size="11" fill="var(--muted)" font-family="var(--f-mono)">'+FY(v)+'</text>'+
+       '<text x="'+(W-m.r+2)+'" y="'+yy+'" dy="0.32em" text-anchor="start" font-size="10" fill="var(--muted)" font-family="var(--f-mono)">'+(frac>0?'+':'')+(frac*100).toFixed(frac&&Math.abs(frac)<0.01?1:0)+'%</text>';
+  }
+  var be=a.be||0,beTop=Y(base*(1+be)),beBot=Y(base*(1-be));
+  if(be>0&&be<span)g+='<rect x="'+m.l+'" y="'+beTop.toFixed(1)+'" width="'+(W-m.l-m.r)+'" height="'+(beBot-beTop).toFixed(1)+'" fill="var(--bad)" opacity=".07"/>'+
+    '<text x="'+(m.l+6)+'" y="'+(beTop-3).toFixed(1)+'" font-size="10" fill="var(--muted)">inside this band a round trip loses money ('+(be*100).toFixed(2)+'%)</text>';
   // month ticks
   var dt=new Date(x0);dt.setUTCDate(1);dt.setUTCMonth(dt.getUTCMonth()+1);var xt='',lastX=-99;
   var spanDays=(x1-x0)/DAY,every=spanDays>200?2:1;var mi=0;
@@ -889,15 +903,21 @@ function drawChart(a){
     '<g id="hov" style="display:none"><line id="hovL" y1="'+m.t+'" y2="'+(H-m.b)+'" stroke="var(--ink)" stroke-width="1" opacity=".35"/><circle id="hovC" r="4" fill="var(--ink)" stroke="var(--surface)" stroke-width="2"/></g>'+
     '<rect x="'+m.l+'" y="0" width="'+(W-m.l-m.r)+'" height="'+H+'" fill="transparent" id="hit"/></svg><div class="tip" id="tip" hidden></div>';
   box.innerHTML=svg;
-  var all=pts.map(function(p){return {t:p[0],v:p[1],k:'h'}}).concat(fc.slice(1).map(function(f){return {t:f[0],v:f[1],lo:f[2],hi:f[3],k:'f'}}));
+  var all=pts.map(function(p){return {t:p[0],v:p[1],k:'h'}})
+    .concat(mp.slice(1).map(function(q){return {t:q[0],v:q[1],k:'f'}}))
+    .concat(ext.map(function(e){return {t:e.t,v:TV(e.v),k:'e',src:e.src}}));
   var svgEl=box.querySelector('svg'),tip=$('#tip'),hov=$('#hov'),hl=$('#hovL'),hc=$('#hovC');
   function move(ev){
     var r=svgEl.getBoundingClientRect(),sx=(ev.clientX-r.left)*W/r.width;
     var best=null,bd=1e9;all.forEach(function(p){var dd=Math.abs(X(p.t)-sx);if(dd<bd){bd=dd;best=p}});
     if(!best)return;var px=X(best.t),py=Y(best.v);
     hov.style.display='';hl.setAttribute('x1',px);hl.setAttribute('x2',px);hc.setAttribute('cx',px);hc.setAttribute('cy',py);
+    hc.setAttribute('fill',best.k==='f'?'var(--pred)':best.k==='e'?'var(--warn)':'var(--ink)');
     var ds=new Date(best.t).toLocaleDateString('en-SG',{day:'numeric',month:'short',timeZone:'UTC'});
-    tip.hidden=false;tip.textContent=best.k==='h'?ds+'  '+FY(best.v):ds+'  likely '+FY(Math.min(best.lo,best.hi))+'–'+FY(Math.max(best.lo,best.hi));
+    var off=(best.v/TV(a.cur)-1)*(inv?1:1);
+    tip.hidden=false;
+    tip.textContent=ds+'  '+FY(best.v)+'  '+(off>=0?'+':'')+(off*100).toFixed(2)+'%'+
+      (best.k==='f'?'  predicted':best.k==='e'?'  '+best.src:'');
     var tx=px*r.width/W;tip.style.left=Math.max(70,Math.min(r.width-70,tx))+'px';tip.style.top=(py*r.height/H)+'px';
   }
   var hit=$('#hit');hit.addEventListener('pointermove',move);hit.addEventListener('pointerleave',function(){hov.style.display='none';tip.hidden=true});
